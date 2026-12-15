@@ -257,6 +257,21 @@ describe("with the test bypass", () => {
     vi.resetModules()
   })
 
+  it("/telopresto is refused too, even without a guarantor request: no simulated disbursement, no pagaré, nothing recorded", async () => {
+    vi.resetModules()
+    vi.stubEnv("ENABLE_TEST_BYPASS", "true")
+    const { generarPagare } = await import("@/lib/pagare")
+    const { STEP3_LOCK_MESSAGES } = await import("@/lib/avales/types")
+    const { submitStep3Form } = await import("@/app/actions")
+    m(generarPagare).mockClear()
+    const r = await submitStep3Form({ phone: step1.phone, idSolicitud: "TEST-001", monto: 1000, comision: 84, autorizacion: AUTH, ruta: "telopresto" })
+    expect(r).toEqual({ success: false, error: STEP3_LOCK_MESSAGES.guarantor_request, errorType: "disbursement" })
+    expect(generarPagare).not.toHaveBeenCalled()
+    expect(record()).toHaveLength(0)
+    expect(fake.calls).toHaveLength(0)
+    vi.resetModules()
+  })
+
   it("the guarantor lock applies too: no simulated disbursement, no pagaré, nothing recorded", async () => {
     vi.resetModules()
     vi.stubEnv("ENABLE_TEST_BYPASS", "true")
@@ -265,7 +280,8 @@ describe("with the test bypass", () => {
     const { submitStep3Form } = await import("@/app/actions")
     m(generarPagare).mockClear()
     fake.seed("requests", { authorization: AUTH, status: "pending_guarantors", test: true })
-    const r = await submitStep3Form({ phone: step1.phone, idSolicitud: "TEST-001", monto: 1000, comision: 84, autorizacion: AUTH, ruta: "telopresto" })
+    // Through /adelanto (so the route refusal does not apply): the lock alone stops it.
+    const r = await submitStep3Form({ phone: step1.phone, idSolicitud: "TEST-001", monto: 1000, comision: 84, autorizacion: AUTH, ruta: "adelanto" })
     expect(r).toEqual({ success: false, error: "Esta solicitud se tramita con avales: el desembolso no se realiza en este paso.", errorType: "disbursement" })
     expect(generarPagare).not.toHaveBeenCalled()
     expect(record()).toHaveLength(0)

@@ -116,6 +116,16 @@ export const SUBMIT_LOCK_MESSAGES = {
   verify_unavailable: "No pudimos verificar tu solicitud en este momento. Intenta de nuevo en unos minutos.",
 } as const satisfies Partial<Record<SubmitErrorCode, string>>
 
+/**
+ * `error` of submitStep3Form when it refuses to disburse (`errorType: "disbursement"`). Shared so
+ * the client can recognize them: `guarantor_request` for a `/telopresto` request or an authorization
+ * with a guarantor request, `verify_unavailable` when that could not be checked (safe to retry).
+ */
+export const STEP3_LOCK_MESSAGES = {
+  guarantor_request: "Esta solicitud se tramita con avales: el desembolso no se realiza en este paso.",
+  verify_unavailable: SUBMIT_LOCK_MESSAGES.verify_unavailable,
+} as const
+
 export type SubmitResult =
   | {
       ok: true

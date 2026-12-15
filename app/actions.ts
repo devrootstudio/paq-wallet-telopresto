@@ -15,7 +15,7 @@ import { createHash } from "crypto"
 import { generarPagare } from "@/lib/pagare"
 import { releaseRequest } from "@/lib/release"
 import { checkStep3Disbursement } from "@/lib/avales/disbursement-lock"
-import { toRuta, type Ruta } from "@/lib/avales/types"
+import { STEP3_LOCK_MESSAGES, toRuta, type Ruta } from "@/lib/avales/types"
 
 const ENABLE_TEST_BYPASS = process.env.ENABLE_TEST_BYPASS === "true" || process.env.ENABLE_TEST_BYPASS === "1"
 
@@ -1024,7 +1024,7 @@ interface Step3FormData {
   } | null
   otpHash?: string
   comisionPorcentaje?: number
-  ruta?: Ruta // Product the applicant entered through; only recorded in applications (grants nothing). Default adelanto
+  ruta?: Ruta // Product the applicant entered through; recorded in applications. "telopresto" never disburses here (grants nothing). Default adelanto
 }
 
 /**
@@ -1063,17 +1063,20 @@ export async function submitStep3Form(data: Step3FormData): Promise<ServerAction
       }
     }
 
-    // Guarantor lock (contract §1, §7): the route grants nothing. An authorization with a guarantor
-    // request is only released by the guarantors job, never here; if that cannot be checked, no
-    // disbursement either (fail-closed). Applies to the test bypass too.
+    // /telopresto never disburses in Step 3 (only the guarantors job does): the route can only take
+    // the disbursement away, never grant it. Before the test bypass, nothing recorded.
+    if (data.ruta === "telopresto") {
+      return { success: false, error: STEP3_LOCK_MESSAGES.guarantor_request, errorType: "disbursement" }
+    }
+
+    // Guarantor lock (contract §1, §7): an authorization with a guarantor request is only released by
+    // the guarantors job, never here, whatever the route; if that cannot be checked, no disbursement
+    // either (fail-closed). Applies to the test bypass too.
     const lock = await checkStep3Disbursement(data.autorizacion)
     if (!lock.allowed) {
       return {
         success: false,
-        error:
-          lock.reason === "guarantor_request"
-            ? "Esta solicitud se tramita con avales: el desembolso no se realiza en este paso."
-            : "No pudimos verificar tu solicitud en este momento. Intenta de nuevo en unos minutos.",
+        error: lock.reason === "guarantor_request" ? STEP3_LOCK_MESSAGES.guarantor_request : STEP3_LOCK_MESSAGES.verify_unavailable,
         errorType: "disbursement",
       }
     }
