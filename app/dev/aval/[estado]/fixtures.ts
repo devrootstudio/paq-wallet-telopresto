@@ -1,7 +1,7 @@
 import type { GuarantorView } from "@/lib/avales/types"
 import { BUSY_MESSAGE, CHECK_DATA_MESSAGE, RETRY_MESSAGE, type AnswerOutcome } from "@/components/aval/answer"
 
-/** Fictitious data for the development preview of /aval/<token>. Never used in production. */
+/** Fictitious data for the development preview of /telopresto/aval/<token>. Never used in production. */
 const base = (now: number) => ({
   applicantFirstName: "María",
   applicantName: "María Fernanda Solicitante Ejemplo",

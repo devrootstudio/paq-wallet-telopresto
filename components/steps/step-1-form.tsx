@@ -22,7 +22,8 @@ export const ErrorTooltip = ({ message }: { message: string }) => {
 }
 
 export default function Step1Form() {
-  const { formData, updateFormData, isLoading, setLoading, setErrorStep, nextStepAsync, goToStepAsync } = useWizardStore()
+  const { formData, updateFormData, isLoading, setLoading, setErrorStep, nextStepAsync, goToStepAsync, ruta } =
+    useWizardStore()
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [touched, setTouched] = useState<Record<string, boolean>>({})
 
@@ -226,6 +227,7 @@ export default function Step1Form() {
         updateFormData,
         goToStepAsync,
         formData,
+        ruta,
       },
     )
   }

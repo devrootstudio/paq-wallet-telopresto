@@ -6,7 +6,7 @@ import Message from "./message"
 import TimeLeft from "./time-left"
 
 /**
- * The 5 screens of /aval/<token> (contract §4). Renders only what `GuarantorView` carries: the
+ * The 5 screens of /telopresto/aval/<token> (contract §4). Renders only what `GuarantorView` carries: the
  * applicant's full name (so the guarantor knows who is asking), the amount, the time left and, on the
  * form, the guarantor's own data.
  */

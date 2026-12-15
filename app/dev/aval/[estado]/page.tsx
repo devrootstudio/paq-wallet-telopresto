@@ -3,7 +3,7 @@ import AvalScreen from "@/components/aval/aval-screen"
 import { PREVIEW_STATES, previewOutcome, previewView, type PreviewState } from "./fixtures"
 
 /**
- * Development-only preview of the /aval/<token> screens with fictitious data, for screenshots and QA:
+ * Development-only preview of the /telopresto/aval/<token> screens with fictitious data, for screenshots and QA:
  * /dev/aval/formulario, formulario-rechazo, formulario-revisar-datos, respondido, respondido-rechazo,
  * cerrado, vencido, invalido, error (the view could not be loaded) and the screens after answering:
  * tras-avalar, tras-rechazar, tras-revisar-datos, tras-cerrado, tras-error, tras-ocupado. Answers go to the real

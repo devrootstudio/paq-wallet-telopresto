@@ -92,6 +92,8 @@ export async function state(request: APIRequestContext, auth: string): Promise<R
 export function linksFor(report: JobReport, requestId: string): Record<1 | 2 | 3, string> {
   const own = (report.links ?? []).filter((l) => l.requestId === requestId)
   expect(own.map((l) => l.position).sort()).toEqual([1, 2, 3])
+  // The guarantor page lives under the /telopresto product.
+  for (const l of own) expect(new URL(l.url, "http://localhost").pathname).toMatch(/^\/telopresto\/aval\/[^/]+$/)
   const byPos = Object.fromEntries(own.map((l) => [l.position, l.url])) as Record<1 | 2 | 3, string>
   return byPos
 }

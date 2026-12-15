@@ -93,3 +93,23 @@ describe("step 2 handler", () => {
     expect(store.setErrorStep).toHaveBeenCalledWith("token", "Token inválido")
   })
 })
+
+describe("product of the page (ruta)", () => {
+  it("steps 1 and 2 send the store's ruta to the server", async () => {
+    m(actions.submitStep1Form).mockResolvedValue({ success: true })
+    m(actions.submitStep2Form).mockResolvedValue({ success: true })
+    for (const ruta of ["adelanto", "telopresto"] as const) {
+      const store = { ...fakeStore(), ruta }
+      await handleStep1Submit(form, store)
+      await handleStep2Submit("55123478", "123456", store)
+      expect(m(actions.submitStep1Form).mock.lastCall?.[0]).toMatchObject({ ruta })
+      expect(m(actions.submitStep2Form).mock.lastCall?.[0]).toMatchObject({ ruta })
+    }
+  })
+
+  it("before the page sets it, no ruta is sent (the server records adelanto)", async () => {
+    m(actions.submitStep1Form).mockResolvedValue({ success: true })
+    await handleStep1Submit(form, { ...fakeStore(), ruta: null })
+    expect(m(actions.submitStep1Form).mock.lastCall?.[0].ruta).toBeUndefined()
+  })
+})

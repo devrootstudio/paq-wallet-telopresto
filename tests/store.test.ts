@@ -5,6 +5,8 @@ const s = () => useWizardStore.getState()
 
 beforeEach(() => {
   s().reset()
+  // reset keeps the page's product: start every test as a fresh page load.
+  useWizardStore.setState({ ruta: null })
 })
 
 describe("commission and disbursement amount (store.updateFormData)", () => {
@@ -82,9 +84,9 @@ describe("aval route state (store)", () => {
   })
 
   it("keeps the route, the stage and the saved request", () => {
-    s().setRuta("aval")
+    s().setRuta("telopresto")
     s().setAvalStage("avales")
-    expect(s()).toMatchObject({ ruta: "aval", avalStage: "avales" })
+    expect(s()).toMatchObject({ ruta: "telopresto", avalStage: "avales" })
     s().setGuarantorRequest({ amount: 2500, expiresAt: "2026-11-24T12:00:00.000Z", reused: false, open: true })
     s().setAvalStage("en-revision")
     expect(s()).toMatchObject({
@@ -93,12 +95,21 @@ describe("aval route state (store)", () => {
     })
   })
 
-  it("reset clears the aval route state", () => {
-    s().setRuta("normal")
+  it("reset clears the attempt but keeps the page's product", () => {
+    s().setRuta("telopresto")
     s().setAvalStage("en-revision")
     s().setGuarantorRequest({ amount: 1, expiresAt: "x", reused: false, open: true })
+    s().setStepNotice("No pudimos verificar tu solicitud en este momento.")
     s().reset()
-    expect(s()).toMatchObject({ ruta: null, avalStage: null, guarantorRequest: null })
+    expect(s()).toMatchObject({ ruta: "telopresto", avalStage: null, guarantorRequest: null, stepNotice: null })
+  })
+
+  it("a Step 3 notice stays on the current step", () => {
+    useWizardStore.setState({ step: 3 })
+    s().setStepNotice("No pudimos verificar tu solicitud en este momento.")
+    expect(s()).toMatchObject({ step: 3, stepNotice: "No pudimos verificar tu solicitud en este momento." })
+    s().setStepNotice(null)
+    expect(s().stepNotice).toBeNull()
   })
 
   it("the aval stage does not change the step", () => {

@@ -6,8 +6,10 @@ import { useWizardStore } from "@/lib/store"
 
 /**
  * Development-only: seed wizard step via ?devStep=0..5 for screenshots / QA.
- * Aval route: ?devStep=3b (guarantors form) and ?devStep=3c ("en revisión").
- * Optional ?ruta=aval|normal forces the Step 3 route instead of asking the server.
+ * The product comes from the page (the Wizard sets it before this runs): /adelanto?devStep=3 shows
+ * the disbursement, /telopresto?devStep=3 the "Solicitar aval" button.
+ * /telopresto only: ?devStep=3b (guarantors form) and ?devStep=3c ("en revisión"); on /adelanto
+ * they fall back to Step 3.
  * Optional ?empresa=otra seeds the "Otra" company (typed name, phone and address) instead of a listed one.
  * Not used in production builds.
  */
@@ -21,8 +23,10 @@ export function DevWizardSeed() {
     if (raw === null) return
     if (done.current) return
 
-    const avalStage = raw === "3b" ? "avales" : raw === "3c" ? "en-revision" : null
-    const n = avalStage ? 3 : Number.parseInt(raw, 10)
+    const isAvalScreen = raw === "3b" || raw === "3c"
+    const onTelopresto = useWizardStore.getState().ruta === "telopresto"
+    const avalStage = !onTelopresto ? null : raw === "3b" ? "avales" : raw === "3c" ? "en-revision" : null
+    const n = isAvalScreen ? 3 : Number.parseInt(raw, 10)
     if (Number.isNaN(n) || n < 0 || n > 5) return
     done.current = true
 
@@ -106,13 +110,7 @@ export function DevWizardSeed() {
       })
     }
 
-    const ruta = searchParams.get("ruta")
-    if (ruta === "aval" || ruta === "normal") {
-      useWizardStore.getState().setRuta(ruta)
-    }
-
     if (avalStage) {
-      useWizardStore.getState().setRuta("aval")
       useWizardStore.getState().setAvalStage(avalStage)
     }
 

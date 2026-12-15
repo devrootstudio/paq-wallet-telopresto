@@ -15,7 +15,7 @@ import {
 
 /**
  * Guarantor route end to end, without WhatsApp: Step 3b → job invites (links in the job report) →
- * guarantors answer on /aval/<token> → job resolves the request. Runs against `next dev` with
+ * guarantors answer on /telopresto/aval/<token> → job resolves the request. Runs against `next dev` with
  * ENABLE_TEST_BYPASS=true and real storage; every request is TEST-AVALES-* with fictitious data.
  *
  * Accepting checks the guarantor against RENAP for real (DPI and exact full name), so it needs a

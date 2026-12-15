@@ -8,15 +8,16 @@ const view = vi.hoisted(() => ({ state: {} as Record<string, unknown> }))
 vi.mock("@/lib/store", () => ({ useWizardStore: () => view.state }))
 
 vi.mock("@/app/actions", () => ({ submitStep3Form: vi.fn() }))
-vi.mock("@/app/avales-actions", () => ({
-  getRutaAction: vi.fn(async () => "aval"),
-  submitGuarantorRequest: vi.fn(),
-}))
+vi.mock("@/app/avales-actions", () => ({ submitGuarantorRequest: vi.fn() }))
 
 import { submitStep3Form } from "@/app/actions"
 import { submitGuarantorRequest } from "@/app/avales-actions"
-import Step3Approval, { loadRuta, openGuarantorsForm } from "@/components/steps/step-3-approval"
-import Home from "@/app/page"
+import Step3Approval, {
+  isRetryableDisbursementError,
+  openGuarantorsForm,
+  requestDisbursement,
+} from "@/components/steps/step-3-approval"
+import Wizard from "@/components/wizard"
 import Step3bAvales, {
   buildGuarantorRequest,
   emptyGuarantors,
@@ -30,7 +31,8 @@ import Step3bAvales, {
   type GuarantorDraft,
 } from "@/components/steps/step-3b-avales"
 import Step3cEnRevision, { formatTimeLeft } from "@/components/steps/step-3c-en-revision"
-import { RELATIONSHIPS } from "@/lib/avales/types"
+import { RELATIONSHIPS, SUBMIT_LOCK_MESSAGES } from "@/lib/avales/types"
+import { UNVERIFIED_MESSAGE_PREFIX } from "@/components/steps/step-3-approval"
 
 const m = (fn: unknown) => fn as ReturnType<typeof vi.fn>
 
@@ -74,14 +76,15 @@ const validGuarantors = (): GuarantorDraft[] => [
   { fullName: "Aval Tres Prueba", identification: "1000000000303", phone: "10000003", relationship: "otro" },
 ]
 
-const fakeStore = () => ({ setGuarantorRequest: vi.fn(), setAvalStage: vi.fn(), setRuta: vi.fn() })
+const fakeStore = () => ({ setGuarantorRequest: vi.fn(), setAvalStage: vi.fn() })
 
 beforeEach(() => {
   vi.clearAllMocks()
   view.state = {
     formData,
     isLoading: false,
-    ruta: "aval",
+    ruta: "telopresto",
+    stepNotice: null,
     avalStage: null,
     guarantorRequest: null,
     nextStepAsync: vi.fn(),
@@ -89,28 +92,29 @@ beforeEach(() => {
     setLoading: vi.fn(),
     setErrorStep: vi.fn(),
     setRuta: vi.fn(),
+    setStepNotice: vi.fn(),
     setAvalStage: vi.fn(),
     setGuarantorRequest: vi.fn(),
   }
 })
 
 describe("Paso 3 by route", () => {
-  it("aval route: the button says Solicitar aval and there is no disbursement copy", () => {
+  it("/telopresto: the button says Solicitar aval and there is no disbursement copy", () => {
     const html = renderToStaticMarkup(createElement(Step3Approval))
     expect(html).toContain("Solicitar aval")
     expect(html).not.toContain("Solicítalo ahora")
     expect(html).not.toContain("se depositará automáticamente")
   })
 
-  it("normal route: the screen is today's (Solicítalo ahora, automatic deposit)", () => {
-    view.state.ruta = "normal"
+  it("/adelanto: the screen is today's (Solicítalo ahora, automatic deposit)", () => {
+    view.state.ruta = "adelanto"
     const html = renderToStaticMarkup(createElement(Step3Approval))
     expect(html).toContain("Solicítalo ahora")
     expect(html).toContain("se depositará automáticamente")
     expect(html).not.toContain("Solicitar aval")
   })
 
-  it("while the route is unknown the screen is neutral: no disbursement copy, button disabled", () => {
+  it("before the Wizard sets the route the screen is neutral: no disbursement copy, button disabled", () => {
     view.state.ruta = null
     const html = renderToStaticMarkup(createElement(Step3Approval))
     expect(html).toContain("Cargando...")
@@ -133,38 +137,126 @@ describe("Paso 3 by route", () => {
     expect(setAvalStage).not.toHaveBeenCalled()
   })
 
-  it("the route comes from the server; if the call fails it falls back to aval", async () => {
-    const setRuta = vi.fn()
-    loadRuta(setRuta, async () => "normal")
-    await vi.waitFor(() => expect(setRuta).toHaveBeenCalledWith("normal"))
-    setRuta.mockClear()
-    loadRuta(setRuta, async () => {
-      throw new Error("down")
-    })
-    await vi.waitFor(() => expect(setRuta).toHaveBeenCalledWith("aval"))
-  })
-
-  it("a cancelled route lookup does not write to the store", async () => {
-    const setRuta = vi.fn()
-    let resolve!: (r: "aval") => void
-    const cancel = loadRuta(setRuta, () => new Promise((r) => (resolve = r)))
-    cancel()
-    resolve("aval")
-    await new Promise((r) => setTimeout(r, 0))
-    expect(setRuta).not.toHaveBeenCalled()
+  it("a retryable Step 3 notice is shown on /adelanto with the button still there", () => {
+    view.state.ruta = "adelanto"
+    view.state.stepNotice = UNVERIFIED
+    const html = renderToStaticMarkup(createElement(Step3Approval))
+    expect(html).toContain('role="alert"')
+    expect(html).toContain(UNVERIFIED)
+    expect(html).toContain("Solicítalo ahora")
   })
 })
 
+const UNVERIFIED = "No pudimos verificar tu solicitud en este momento. Intenta de nuevo en unos minutos."
+const GUARANTOR_LOCK = "Esta solicitud se tramita con avales: el desembolso no se realiza en este paso."
+
+const disbursementStore = () => ({
+  nextStepAsync: vi.fn(async () => undefined),
+  updateFormData: vi.fn(),
+  setLoading: vi.fn(),
+  setErrorStep: vi.fn(),
+  setStepNotice: vi.fn(),
+})
+
+describe("Paso 3 disbursement (/adelanto)", () => {
+  it("sends ruta adelanto with the request and moves to Step 4 on success", async () => {
+    m(submitStep3Form).mockResolvedValue({ success: true, pagareUrl: "/p.pdf" })
+    const store = disbursementStore()
+    expect(await requestDisbursement(formData, "adelanto", store)).toBeNull()
+    expect(m(submitStep3Form).mock.calls[0][0]).toMatchObject({
+      ruta: "adelanto",
+      autorizacion: formData.autorizacion,
+      monto: 2500,
+      comision: 210,
+    })
+    expect(store.updateFormData).toHaveBeenCalledWith({ hasCommissionIssue: false, pagareUrl: "/p.pdf" })
+    expect(store.nextStepAsync).toHaveBeenCalled()
+    expect(store.setErrorStep).not.toHaveBeenCalled()
+  })
+
+  it("never disburses from /telopresto or before the route is set", async () => {
+    for (const ruta of ["telopresto", null] as const) {
+      const store = disbursementStore()
+      expect(await requestDisbursement(formData, ruta, store)).toBeNull()
+      expect(store.setLoading).not.toHaveBeenCalled()
+    }
+    expect(submitStep3Form).not.toHaveBeenCalled()
+  })
+
+  it("'no pudimos verificar' keeps Step 3 open with the message so the applicant can retry", async () => {
+    m(submitStep3Form).mockResolvedValueOnce({ success: false, errorType: "disbursement", error: UNVERIFIED })
+    const store = disbursementStore()
+    await requestDisbursement(formData, "adelanto", store)
+    expect(store.setErrorStep).not.toHaveBeenCalled()
+    expect(store.nextStepAsync).not.toHaveBeenCalled()
+    expect(store.setLoading).toHaveBeenLastCalledWith(false)
+    expect(store.setStepNotice).toHaveBeenLastCalledWith(UNVERIFIED)
+
+    // The retry clears the notice and goes through when the server answers.
+    m(submitStep3Form).mockResolvedValueOnce({ success: true })
+    await requestDisbursement(formData, "adelanto", store)
+    expect(store.setStepNotice).toHaveBeenLastCalledWith(null)
+    expect(store.nextStepAsync).toHaveBeenCalledTimes(1)
+    expect(submitStep3Form).toHaveBeenCalledTimes(2)
+  })
+
+  it("other disbursement failures (and the guarantor lock) still go to the error screen", async () => {
+    for (const error of [GUARANTOR_LOCK, "Fondos insuficientes"]) {
+      m(submitStep3Form).mockResolvedValueOnce({ success: false, errorType: "disbursement", error })
+      const store = disbursementStore()
+      await requestDisbursement(formData, "adelanto", store)
+      expect(store.setErrorStep).toHaveBeenCalledWith("general", error)
+      expect(store.setStepNotice).not.toHaveBeenCalledWith(error)
+    }
+    m(submitStep3Form).mockRejectedValueOnce(new Error("network"))
+    const store = disbursementStore()
+    await requestDisbursement(formData, "adelanto", store)
+    expect(store.setErrorStep).toHaveBeenCalledWith("general", "network")
+  })
+
+  it("only the unverified disbursement error is retryable", () => {
+    expect(isRetryableDisbursementError({ success: false, errorType: "disbursement", error: UNVERIFIED })).toBe(true)
+    expect(isRetryableDisbursementError({ success: false, errorType: "disbursement", error: GUARANTOR_LOCK })).toBe(false)
+    expect(isRetryableDisbursementError({ success: false, errorType: "general", error: UNVERIFIED })).toBe(false)
+    expect(isRetryableDisbursementError({ success: true, errorType: "disbursement", error: UNVERIFIED })).toBe(false)
+  })
+
+  it("the retry detection matches the server's 'could not verify' text (there is no error code)", () => {
+    expect(SUBMIT_LOCK_MESSAGES.verify_unavailable.startsWith(UNVERIFIED_MESSAGE_PREFIX)).toBe(true)
+    expect(UNVERIFIED.startsWith(UNVERIFIED_MESSAGE_PREFIX)).toBe(true)
+  })
+
+  it("missing request data is reported on Step 3 and nothing is sent", async () => {
+    const store = disbursementStore()
+    expect(await requestDisbursement({ ...formData, idSolicitud: "" }, "adelanto", store)).toMatch(/Faltan datos/)
+    expect(await requestDisbursement({ ...formData, autorizacion: "" }, "adelanto", store)).toMatch(/autorización/)
+    expect(submitStep3Form).not.toHaveBeenCalled()
+  })
+})
+
+// The store is mocked here: what counts is `view.state.ruta` (prop → store is covered in paso3-rutas).
 describe("page routing inside Step 3", () => {
   it("avalStage picks Step 3b, en revisión or today's Step 3", () => {
     view.state.step = 3
     view.state.avalStage = "avales"
-    expect(renderToStaticMarkup(createElement(Home))).toContain("Último paso: solicita tus avales")
+    expect(renderToStaticMarkup(createElement(Wizard, { ruta: "telopresto" }))).toContain("Último paso: solicita tus avales")
     view.state.avalStage = "en-revision"
     view.state.guarantorRequest = { amount: 2500, expiresAt: new Date(Date.now() + 3_600_000).toISOString(), reused: false, open: true }
-    expect(renderToStaticMarkup(createElement(Home))).toContain("En revisión")
+    expect(renderToStaticMarkup(createElement(Wizard, { ruta: "telopresto" }))).toContain("En revisión")
     view.state.avalStage = null
-    expect(renderToStaticMarkup(createElement(Home))).toContain("Solicitar aval")
+    expect(renderToStaticMarkup(createElement(Wizard, { ruta: "telopresto" }))).toContain("Solicitar aval")
+  })
+
+  it("/adelanto's Step 3 offers the disbursement, even with a leftover aval stage", () => {
+    view.state.step = 3
+    view.state.ruta = "adelanto"
+    for (const stage of [null, "avales", "en-revision"]) {
+      view.state.avalStage = stage
+      const html = renderToStaticMarkup(createElement(Wizard, { ruta: "adelanto" }))
+      expect(html).toContain("Solicítalo ahora")
+      expect(html).not.toContain("Solicitar aval")
+      expect(html).not.toContain("Último paso: solicita tus avales")
+    }
   })
 })
 
@@ -295,7 +387,7 @@ describe("Paso 3b form", () => {
   })
 
   it("every server error code has a message", () => {
-    for (const code of ["validation", "unauthorized", "route_disabled", "unavailable"] as const) {
+    for (const code of ["validation", "unauthorized", "already_disbursed", "verify_unavailable", "unavailable"] as const) {
       expect(submitErrorMessage({ ok: false, code })).toMatch(/\S/)
     }
   })
@@ -348,13 +440,41 @@ describe("Paso 3b submit", () => {
     expect(store.setAvalStage).toHaveBeenCalledWith("en-revision")
   })
 
-  it("route_disabled goes back to Step 3 and asks the route again", async () => {
-    m(submitGuarantorRequest).mockResolvedValue({ ok: false, code: "route_disabled" })
+  it("already_disbursed (Step 3 paid this authorization) is final: message, no retry, stays on 3b", async () => {
+    m(submitGuarantorRequest).mockResolvedValue({ ok: false, code: "already_disbursed" })
     const store = fakeStore()
     const outcome = await requestGuarantors(formData, validGuarantors(), store)
-    expect(outcome.sent).toBe(false)
-    expect(store.setAvalStage).toHaveBeenCalledWith(null)
-    expect(store.setRuta).toHaveBeenCalledWith(null)
+    expect(outcome).toEqual({
+      sent: false,
+      errors: {},
+      message: "Esta solicitud ya fue desembolsada: no puede tramitarse también con avales.",
+      final: true,
+    })
+    expect(store.setAvalStage).not.toHaveBeenCalled()
+    expect(store.setGuarantorRequest).not.toHaveBeenCalled()
+  })
+
+  it("verify_unavailable keeps the form open so it can be sent again", async () => {
+    m(submitGuarantorRequest).mockResolvedValueOnce({ ok: false, code: "verify_unavailable" })
+    const store = fakeStore()
+    const first = await requestGuarantors(formData, validGuarantors(), store)
+    expect(first).toEqual({
+      sent: false,
+      errors: {},
+      message: "No pudimos verificar tu solicitud en este momento. Intenta de nuevo en unos minutos.",
+    })
+    expect(first.final).toBeUndefined()
+
+    m(submitGuarantorRequest).mockResolvedValueOnce({
+      ok: true,
+      requestId: "rec1",
+      expiresAt: "2026-11-24T12:00:00.000Z",
+      requestedAmount: 2500,
+      reused: false,
+      open: true,
+    })
+    expect((await requestGuarantors(formData, validGuarantors(), store)).sent).toBe(true)
+    expect(store.setAvalStage).toHaveBeenCalledWith("en-revision")
   })
 
   it("server field errors are shown on their fields", async () => {

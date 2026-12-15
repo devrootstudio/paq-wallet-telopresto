@@ -9,7 +9,7 @@ vi.mock("@/lib/store", async (importOriginal) => {
   return { ...real, useWizardStore: Object.assign(() => view.state, real.useWizardStore) }
 })
 vi.mock("@/app/actions", () => ({ submitStep1Form: vi.fn(async () => ({ success: false, error: "x" })) }))
-vi.mock("@/app/avales-actions", () => ({ submitGuarantorRequest: vi.fn(), getRutaAction: vi.fn() }))
+vi.mock("@/app/avales-actions", () => ({ submitGuarantorRequest: vi.fn() }))
 
 import { submitStep1Form } from "@/app/actions"
 import { EMPRESAS_GT, EMPRESA_OTRA, cambioDeEmpresa, normalizarTexto, validarEmpresaOtra } from "@/lib/empresas"
@@ -126,11 +126,13 @@ describe("Step 1 submit", () => {
   const store = () => ({
     nextStepAsync: vi.fn(), setLoading: vi.fn(), setErrorStep: vi.fn(), updateFormData: vi.fn(), goToStepAsync: vi.fn(),
     formData: real().formData,
+    ruta: "telopresto" as const,
   })
 
   it("'Otra' sends the typed name, phone and address to the server", async () => {
     await handleStep1Submit({ ...step1, ...OTRA, empresaTelefono: "1900 0002" }, store())
     expect(m(submitStep1Form).mock.calls[0][0]).toMatchObject({
+      ruta: "telopresto",
       empresa: "Comercial Ejemplo, S.A.",
       empresaOtra: true,
       empresaTelefono: "19000002",

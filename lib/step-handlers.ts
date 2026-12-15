@@ -121,7 +121,7 @@ export async function handleStep1Submit(
     empresaTelefono?: string
     empresaDireccion?: string
   },
-  store: Pick<WizardState, "nextStepAsync" | "setLoading" | "setErrorStep" | "updateFormData" | "goToStepAsync" | "formData">,
+  store: Pick<WizardState, "nextStepAsync" | "setLoading" | "setErrorStep" | "updateFormData" | "goToStepAsync" | "formData" | "ruta">,
 ) {
   // Activate global loader
   store.setLoading(true)
@@ -148,6 +148,8 @@ export async function handleStep1Submit(
       autorizacion: store.formData.autorizacion,
       nextAction: store.formData.nextAction,
       clientId: store.formData.clientId,
+      // Product of the page (/adelanto or /telopresto): only recorded in applications.
+      ruta: store.ruta ?? undefined,
     }
 
     // Call server action
@@ -191,7 +193,7 @@ export async function handleStep1Submit(
 export async function handleStep2Submit(
   phone: string,
   token: string,
-  store: Pick<WizardState, "nextStepAsync" | "updateFormData" | "setLoading" | "setErrorStep" | "formData">,
+  store: Pick<WizardState, "nextStepAsync" | "updateFormData" | "setLoading" | "setErrorStep" | "formData" | "ruta">,
 ) {
   // Activate global loader
   store.setLoading(true)
@@ -202,6 +204,8 @@ export async function handleStep2Submit(
       phone: phone.replace(/\s/g, ""),
       token: token,
       autorizacion: store.formData.autorizacion,
+      // Product of the page (/adelanto or /telopresto): only recorded in applications.
+      ruta: store.ruta ?? undefined,
     }
 
     // Call server action to validate token

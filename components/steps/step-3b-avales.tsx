@@ -11,6 +11,7 @@ import { submitGuarantorRequest } from "@/app/avales-actions"
 import { guarantorRequestSchema, toFieldErrors } from "@/lib/avales/schema"
 import {
   RELATIONSHIPS,
+  SUBMIT_LOCK_MESSAGES,
   type FieldErrors,
   type GuarantorInput,
   type GuarantorRequestInput,
@@ -183,8 +184,10 @@ export function submitErrorMessage(result: Extract<SubmitResult, { ok: false }>)
       return "Revisa los datos marcados."
     case "unauthorized":
       return "Tu sesión expiró. Recarga la página e inicia de nuevo."
-    case "route_disabled":
-      return "La solicitud con avales no está disponible en este momento."
+    case "already_disbursed":
+      return SUBMIT_LOCK_MESSAGES.already_disbursed
+    case "verify_unavailable":
+      return SUBMIT_LOCK_MESSAGES.verify_unavailable
     case "unavailable":
     default:
       return "No pudimos enviar tu solicitud. Intenta de nuevo en unos minutos."
@@ -196,6 +199,8 @@ export interface RequestOutcome {
   sent: boolean
   errors: GuarantorErrors
   message: string | null
+  /** true when sending again cannot help (the authorization was already disbursed in Step 3). */
+  final?: boolean
 }
 
 /**
@@ -205,7 +210,7 @@ export interface RequestOutcome {
 export async function requestGuarantors(
   formData: Store["formData"],
   guarantors: GuarantorDraft[],
-  store: Pick<WizardState, "setGuarantorRequest" | "setAvalStage" | "setRuta">,
+  store: Pick<WizardState, "setGuarantorRequest" | "setAvalStage">,
   send: typeof submitGuarantorRequest = submitGuarantorRequest,
 ): Promise<RequestOutcome> {
   const input = buildGuarantorRequest(formData, guarantors)
@@ -225,13 +230,11 @@ export async function requestGuarantors(
       store.setAvalStage("en-revision")
       return { sent: true, errors: {}, message: null }
     }
-    if (result.code === "route_disabled") {
-      // The route changed to `normal` (or the first lookup failed): ask again and show today's Step 3.
-      store.setAvalStage(null)
-      store.setRuta(null)
-      // This screen unmounts: no message to show here.
-      return { sent: false, errors: {}, message: null }
+    if (result.code === "already_disbursed") {
+      // Step 3 already paid this authorization: a guarantor request is never created for it.
+      return { sent: false, errors: {}, message: submitErrorMessage(result), final: true }
     }
+    // verify_unavailable, unavailable, unauthorized, validation: the form stays and can be sent again.
     const fromServer = result.fieldErrors ? splitFieldErrors(result.fieldErrors) : {}
     return { sent: false, errors: fromServer, message: fromServer.form ?? submitErrorMessage(result) }
   } catch {
@@ -244,11 +247,13 @@ export async function requestGuarantors(
 }
 
 export default function Step3bAvales() {
-  const { formData, setAvalStage, setGuarantorRequest, setRuta } = useWizardStore()
+  const { formData, setAvalStage, setGuarantorRequest } = useWizardStore()
   const [guarantors, setGuarantors] = useState<GuarantorDraft[]>(emptyGuarantors)
   const [errors, setErrors] = useState<GuarantorErrors>({})
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  // Already disbursed in Step 3: sending again would always be refused.
+  const [closed, setClosed] = useState(false)
   const inFlight = useRef(false)
 
   const amount = formData.requestedAmount || 0
@@ -267,14 +272,15 @@ export default function Step3bAvales() {
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault()
     // One request at a time, even with a double tap before React re-renders the disabled button.
-    if (inFlight.current) return
+    if (inFlight.current || closed) return
     inFlight.current = true
     setSubmitting(true)
     try {
-      const outcome = await requestGuarantors(formData, guarantors, { setGuarantorRequest, setAvalStage, setRuta })
+      const outcome = await requestGuarantors(formData, guarantors, { setGuarantorRequest, setAvalStage })
       if (outcome.sent) return
       setErrors(outcome.errors)
       setSubmitError(outcome.message)
+      if (outcome.final) setClosed(true)
     } finally {
       inFlight.current = false
       setSubmitting(false)
@@ -425,7 +431,7 @@ export default function Step3bAvales() {
         <Button
           type="submit"
           variant="paqPrimary"
-          disabled={submitting}
+          disabled={submitting || closed}
           className="mt-5 w-full h-12 rounded-full text-sm font-bold uppercase text-paq-green"
         >
           {submitting ? "Enviando..." : "Solicitar avales"}

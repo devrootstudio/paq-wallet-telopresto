@@ -13,7 +13,7 @@ import AvalError from "@/components/aval/aval-error"
 import AvalForm from "@/components/aval/aval-form"
 import { BUSY_MESSAGE, CHECK_DATA_MESSAGE, RETRY_MESSAGE, submitAnswer } from "@/components/aval/answer"
 import { formatTimeLeft } from "@/components/aval/format"
-import AvalPage, { dynamic as avalDynamic, metadata as avalMetadata } from "@/app/aval/[token]/page"
+import AvalPage, { dynamic as avalDynamic, metadata as avalMetadata } from "@/app/telopresto/aval/[token]/page"
 import AvalPreviewPage from "@/app/dev/aval/[estado]/page"
 import { PREVIEW_STATES, previewView } from "@/app/dev/aval/[estado]/fixtures"
 import type { GuarantorView } from "@/lib/avales/types"
@@ -35,7 +35,7 @@ const render = (view: GuarantorView) => renderToStaticMarkup(createElement(AvalS
 
 beforeEach(() => vi.clearAllMocks())
 
-describe("/aval/<token> screens", () => {
+describe("/telopresto/aval/<token> screens", () => {
   it("form: greets the guarantor, shows first name, amount, time left, own data, Avalar and Rechazar", () => {
     const html = render({ ...base, screen: "form", guarantor, identityMismatch: false })
     expect(html).toContain("¡Hola, Carlos!")
@@ -275,7 +275,7 @@ describe("answers", () => {
 describe("pages", () => {
   afterEach(() => vi.unstubAllEnvs())
 
-  it("/aval/<token> asks the server for that token's view and renders it", async () => {
+  it("/telopresto/aval/<token> asks the server for that token's view and renders it", async () => {
     m(getGuarantorView).mockResolvedValue({ ...base, screen: "closed" })
     const el = (await AvalPage({ params: Promise.resolve({ token: "abc123" }) })) as ReactElement
     expect(getGuarantorView).toHaveBeenCalledWith("abc123")
