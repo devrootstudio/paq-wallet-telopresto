@@ -31,8 +31,7 @@ import Step3bAvales, {
   type GuarantorDraft,
 } from "@/components/steps/step-3b-avales"
 import Step3cEnRevision, { formatTimeLeft } from "@/components/steps/step-3c-en-revision"
-import { RELATIONSHIPS, SUBMIT_LOCK_MESSAGES } from "@/lib/avales/types"
-import { UNVERIFIED_MESSAGE_PREFIX } from "@/components/steps/step-3-approval"
+import { RELATIONSHIPS, STEP3_LOCK_MESSAGES, SUBMIT_LOCK_MESSAGES } from "@/lib/avales/types"
 
 const m = (fn: unknown) => fn as ReturnType<typeof vi.fn>
 
@@ -221,9 +220,15 @@ describe("Paso 3 disbursement (/adelanto)", () => {
     expect(isRetryableDisbursementError({ success: true, errorType: "disbursement", error: UNVERIFIED })).toBe(false)
   })
 
-  it("the retry detection matches the server's 'could not verify' text (there is no error code)", () => {
-    expect(SUBMIT_LOCK_MESSAGES.verify_unavailable.startsWith(UNVERIFIED_MESSAGE_PREFIX)).toBe(true)
-    expect(UNVERIFIED.startsWith(UNVERIFIED_MESSAGE_PREFIX)).toBe(true)
+  it("the retry detection is the server's exact constant, not a similar text", () => {
+    expect(STEP3_LOCK_MESSAGES.verify_unavailable).toBe(UNVERIFIED)
+    expect(STEP3_LOCK_MESSAGES.verify_unavailable).toBe(SUBMIT_LOCK_MESSAGES.verify_unavailable)
+    expect(STEP3_LOCK_MESSAGES.guarantor_request).toBe(GUARANTOR_LOCK)
+    const retryable = (error: string) => isRetryableDisbursementError({ success: false, errorType: "disbursement", error })
+    expect(retryable(STEP3_LOCK_MESSAGES.verify_unavailable)).toBe(true)
+    expect(retryable("No pudimos verificar tu solicitud")).toBe(false)
+    expect(retryable(`${UNVERIFIED} `)).toBe(false)
+    expect(retryable(STEP3_LOCK_MESSAGES.guarantor_request)).toBe(false)
   })
 
   it("missing request data is reported on Step 3 and nothing is sent", async () => {

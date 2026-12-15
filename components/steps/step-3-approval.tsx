@@ -7,18 +7,16 @@ import { Input } from "@/components/ui/input"
 import { ErrorTooltip } from "./step-1-form" // importing ErrorTooltip
 import { submitStep3Form } from "@/app/actions"
 import type { WizardState } from "@/lib/store"
+import { STEP3_LOCK_MESSAGES } from "@/lib/avales/types"
 
 /**
- * Start of the message submitStep3Form returns when the server could not check whether the
- * authorization has a guarantor request (storage did not answer). Nothing was disbursed and the
- * applicant may try again, so Step 3 stays open instead of going to the error screen.
+ * true for a failed disbursement the applicant can retry from Step 3: the server could not check
+ * whether the authorization has a guarantor request (storage did not answer), so nothing was
+ * disbursed. Step 3 stays open instead of going to the error screen. Matches the server's exact text.
  */
-export const UNVERIFIED_MESSAGE_PREFIX = "No pudimos verificar tu solicitud"
-
-/** true for a failed disbursement the applicant can retry from Step 3 (the server could not check yet). */
 export function isRetryableDisbursementError(result: { success: boolean; errorType?: string; error?: string }): boolean {
   return (
-    !result.success && result.errorType === "disbursement" && (result.error ?? "").startsWith(UNVERIFIED_MESSAGE_PREFIX)
+    !result.success && result.errorType === "disbursement" && result.error === STEP3_LOCK_MESSAGES.verify_unavailable
   )
 }
 
