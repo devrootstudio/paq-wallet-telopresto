@@ -25,7 +25,7 @@ export function syncRuta(ruta: Ruta, store: Pick<WizardState, "ruta" | "reset" |
   store.setRuta(ruta)
 }
 
-function WizardSteps() {
+function WizardSteps({ pageRuta }: { pageRuta: Ruta }) {
   const { step, isLoading, avalStage, ruta } = useWizardStore()
   // 3b and "en revisión" only exist in /telopresto (a late answer of the other product never shows them).
   const onTelopresto = ruta === "telopresto"
@@ -33,7 +33,8 @@ function WizardSteps() {
   const renderStep = () => {
     switch (step) {
       case 0:
-        return <Step0Phone />
+        // The page's product (not the store), so the server HTML already shows the right intro.
+        return <Step0Phone ruta={pageRuta} />
       case 1:
         return <Step1Form />
       case 2:
@@ -48,7 +49,7 @@ function WizardSteps() {
       case 5:
         return <Step5Error />
       default:
-        return <Step0Phone />
+        return <Step0Phone ruta={pageRuta} />
     }
   }
 
@@ -86,7 +87,7 @@ export default function Wizard({ ruta }: { ruta: Ruta }) {
           <DevWizardSeed />
         </Suspense>
       )}
-      <WizardSteps />
+      <WizardSteps pageRuta={ruta} />
     </>
   )
 }

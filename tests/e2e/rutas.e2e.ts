@@ -16,12 +16,22 @@ test("/ redirige a /adelanto conservando la query", async ({ page, request }) =>
   await expect(page.getByPlaceholder("5201 8854")).toBeVisible()
 })
 
-test("/adelanto y /telopresto abren el Paso 0", async ({ page }) => {
+test("/adelanto y /telopresto abren el Paso 0, cada uno con su presentación", async ({ page }) => {
   for (const path of ["/adelanto", "/telopresto"]) {
     const response = await page.goto(path)
     expect(response?.status()).toBe(200)
     await expect(page.getByPlaceholder("5201 8854")).toBeVisible()
   }
+
+  await page.goto("/adelanto")
+  await expect(page).toHaveTitle("Adelanto de Salario")
+  await expect(page.getByRole("heading", { name: "Aplica a tu adelanto de salario" })).toBeVisible()
+  await expect(page.getByText("Telopresto")).toHaveCount(0)
+
+  await page.goto("/telopresto")
+  await expect(page).toHaveTitle("Telopresto")
+  await expect(page.getByRole("heading", { name: "Aplica a tu adelanto con Telopresto" })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "Aplica a tu adelanto de salario" })).toHaveCount(0)
 })
 
 test("Paso 3: /adelanto desembolsa, /telopresto lleva a los avales", async ({ page }) => {

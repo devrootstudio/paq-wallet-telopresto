@@ -7,8 +7,15 @@ import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { ErrorTooltip } from "./step-1-form"
 import { handleStep0Submit } from "@/lib/step-handlers"
+import type { Ruta } from "@/lib/avales/types"
 
-export default function Step0Phone() {
+/** Step 0 title of each product, so users know they are in the right one (the landing page explains the rest). */
+export const STEP0_TITLE: Record<Ruta, string> = {
+  adelanto: "Aplica a tu adelanto de salario",
+  telopresto: "Aplica a tu adelanto con Telopresto",
+}
+
+export default function Step0Phone({ ruta = "adelanto" }: { ruta?: Ruta }) {
   const { updateFormData, setLoading, setErrorStep, isLoading, goToStepAsync, formData } = useWizardStore()
   const [phone, setPhone] = useState("")
   const [phoneError, setPhoneError] = useState<string | null>(null)
@@ -65,9 +72,7 @@ export default function Step0Phone() {
     <div className="w-full max-w-md mx-auto px-4 py-8 flex flex-col justify-center min-h-[50vh] animate-in fade-in slide-in-from-bottom-4 duration-500">
       <form onSubmit={handleSubmit} className="space-y-6">
         <div className="space-y-2">
-          <h1 className="text-2xl md:text-3xl font-bold text-white text-center mb-4">
-            Aplica a tu adelanto de salario
-          </h1>
+          <h1 className="text-2xl md:text-3xl font-bold text-white text-center mb-4">{STEP0_TITLE[ruta]}</h1>
           <label className="block text-lg text-white text-center">
             Ingresa aquí tu número de teléfono celular registrado en PAQ Wallet
           </label>
