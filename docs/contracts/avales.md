@@ -1,19 +1,24 @@
 # Contrato técnico: solicitud con avales
 
-Versión 1.0 · 2026-11-22 · Estado: propuesta para revisión
+Versión 1.1 · 2026-12-14 · Estado: propuesta para revisión
+
+Cambios en 1.1: el producto se elige por la URL, no por una variable de entorno (§1); la página del aval pasa a `/telopresto/aval/<token>` (§4, §5); candados del Paso 3 y de la solicitud con avales (§5); RENAP con token estático (§9).
 
 Define lo que comparten el frontend, el backend y las rutinas para la ruta con avales. Lo que no está aquí no es parte del contrato.
 
 ## 1. Ruta
 
-| Variable | Valores | Por defecto |
-|---|---|---|
-| `TELOPRESTO_RUTA` | `aval` · `normal` | `aval` |
+Dos productos viven en el mismo proyecto, separados por la URL. Cada usuario elige su entrada según su perfil; no hay variable de entorno ni bandera.
 
-- `normal`: el flujo de hoy. El Paso 3 desembolsa en el momento.
-- `aval`: el Paso 3 no desembolsa. El botón dice **Solicitar aval** y abre el formulario de avales.
-- Todos los solicitantes van por la misma ruta. La regla por solicitante queda para una versión posterior y solo cambia esta decisión, no el resto del contrato.
-- Los Pasos 0, 1 y 2 no cambian en ninguna ruta. El Paso 1 sigue pidiendo los datos de empresa: el contrato los usa.
+| URL | Producto | Paso 3 |
+|---|---|---|
+| `/adelanto` | Adelanto de salario (flujo de siempre) | Desembolsa en el momento (**Solicítalo ahora**). |
+| `/telopresto` | Te lo Presto, con avales | No desembolsa. El botón dice **Solicitar aval** y abre el formulario de avales (3b). |
+| `/` | — | Redirige a `/adelanto` conservando la query. |
+
+- La ruta la fija la página y viaja como `ruta` (`adelanto` · `telopresto`) a las actions de los Pasos 1, 2 y 3. Se registra en `applications.route`. No da permisos.
+- Los Pasos 0, 1 y 2 son iguales en los dos productos. El Paso 1 sigue pidiendo los datos de empresa: el contrato los usa.
+- Un usuario de convenio que entra por `/telopresto` puede seguir: pasa por avales sin necesitarlos.
 
 ## 2. Datos (Airtable, base de Te lo Presto)
 
@@ -69,7 +74,7 @@ pending_guarantors ──(2 autorizados)──▶ quorum ──▶ releasing ─
 
 ## 4. Link del aval
 
-- Ruta: `/aval/<token>`.
+- Ruta: `/telopresto/aval/<token>`.
 - Token: 32 bytes aleatorios en base64url. En Airtable solo se guarda su SHA-256. La URL no lleva DPI, teléfono ni el id de la solicitud.
 - Un token sirve para un solo aval. Al abrirlo, la página muestra según el estado:
 
@@ -89,11 +94,12 @@ Todas corren en el servidor.
 
 | Operación | Quién la llama | Qué hace |
 |---|---|---|
-| `submitGuarantorRequest(data)` (server action) | Paso 3b | Valida estructura otra vez, crea `requests` (`pending_guarantors`, `expires-at` = +48 h) y 3 `guarantors` (`pending`) con su token. Si ya existe una solicitud con la misma `authorization`, devuelve la existente (reintento seguro). |
-| `getGuarantorView(token)` | `/aval/<token>` | Devuelve el estado de la pantalla de §4. |
-| `answerGuarantor(token, answer, data)` (server action) | `/aval/<token>` | `reject` → `rejected`. `accept` → RENAP (§6): coincide → `authorized`; no coincide → `identity_mismatch`. Guarda evidencia. No libera dinero. |
+| `submitGuarantorRequest(data)` (server action) | Paso 3b | Valida estructura otra vez, crea `requests` (`pending_guarantors`, `expires-at` = +48 h) y 3 `guarantors` (`pending`) con su token. Si ya existe una solicitud con la misma `authorization`, devuelve la existente (reintento seguro). Rechaza una `authorization` que ya desembolsó por el Paso 3 (`already_disbursed`); si no puede verificarlo, no crea nada (`verify_unavailable`). |
+| `submitStep3Form(data)` (server action) | Paso 3 de `/adelanto` | Desembolsa como siempre, salvo que la `authorization` tenga una solicitud con avales o que la llamada venga con `ruta: telopresto`. Si no puede verificarlo, no desembolsa. Ninguno de los dos candados es atómico (Airtable no tiene escrituras condicionales). |
+| `getGuarantorView(token)` | `/telopresto/aval/<token>` | Devuelve el estado de la pantalla de §4. |
+| `answerGuarantor(token, answer, data)` (server action) | `/telopresto/aval/<token>` | `reject` → `rejected`. `accept` → RENAP (§6): coincide → `authorized`; no coincide → `identity_mismatch`. Guarda evidencia. No libera dinero. |
 | `POST /api/jobs/guarantors` | rutina cada 5 min | Ver §7. Protegida con `JOBS_SECRET` (encabezado `Authorization: Bearer`). |
-| `releaseRequest(input)` (`lib/release.ts`) | Paso 3 en ruta `normal`; la rutina en ruta `aval` | `Ejecuta_Desembolso` y pagaré. Idempotente por `authorization`. |
+| `releaseRequest(input)` (`lib/release.ts`) | Paso 3 de `/adelanto`; la rutina para `/telopresto` | `Ejecuta_Desembolso` y pagaré. Idempotente por `authorization`. |
 
 ## 6. Validación de identidad (RENAP vía GTS)
 
@@ -134,9 +140,9 @@ Por el API n8n de Wa2Desk, desde la misma línea por la que hoy sale el contrato
 
 ## 9. Variables de entorno nuevas
 
-`TELOPRESTO_RUTA`, `AIRTABLE_TOKEN`, `AIRTABLE_BASE_ID`, `RENAP_BASE_URL`, `RENAP_IDENTIFIER`, `RENAP_PASSWORD`, `WA2DESK_N8N_URL`, `WA2DESK_N8N_KEY`, `JOBS_SECRET`, `APP_BASE_URL` (para armar el link del aval).
+`AIRTABLE_TOKEN`, `AIRTABLE_BASE_ID`, `RENAP_TOKEN`, `RENAP_BASE_URL` (opcional), `WA2DESK_N8N_URL`, `WA2DESK_N8N_KEY`, `JOBS_SECRET`, `APP_BASE_URL` (para armar el link del aval).
 
-Ninguna va en el código. Ningún log imprime DPI, teléfonos completos ni tokens.
+Ninguna va en el código. `TELOPRESTO_RUTA` ya no existe (la ruta es la URL, §1). Sin `AIRTABLE_*` el Paso 3 de `/adelanto` no desembolsa (candado de §5). Ningún log imprime DPI, teléfonos completos ni tokens.
 
 ## 10. Abierto
 
