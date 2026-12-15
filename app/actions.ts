@@ -14,7 +14,8 @@ import { validateSecurityToken } from "@/lib/security-token"
 import { createHash } from "crypto"
 import { generarPagare } from "@/lib/pagare"
 import { releaseRequest } from "@/lib/release"
-import { getRutaAction } from "@/app/avales-actions"
+import { checkStep3Disbursement } from "@/lib/avales/disbursement-lock"
+import { toRuta, type Ruta } from "@/lib/avales/types"
 
 const ENABLE_TEST_BYPASS = process.env.ENABLE_TEST_BYPASS === "true" || process.env.ENABLE_TEST_BYPASS === "1"
 
@@ -71,6 +72,7 @@ interface Step1FormData {
   autorizacion?: string // Authorization number for end-to-end tracking
   nextAction?: "create" | "edit" | "continue" // Indicates if we should create, edit or just continue
   clientId?: string // Client ID if editing
+  ruta?: Ruta // Product the applicant entered through (/adelanto or /telopresto); only recorded in applications. Default adelanto
 }
 
 interface ServerActionResponse {
@@ -315,6 +317,7 @@ export async function submitStep0Form(data: Step0FormData): Promise<ServerAction
 }
 
 export async function submitStep1Form(data: Step1FormData): Promise<ServerActionResponse> {
+  const route = toRuta(data.ruta)
   // Validate security token (only client-side requests allowed)
   const isValid = await validateRequestSecurity()
   if (!isValid) {
@@ -368,7 +371,7 @@ export async function submitStep1Form(data: Step1FormData): Promise<ServerAction
         },
       }
 
-      await recordApplication(data.autorizacion, { step: "paso1", data, client: mockClientResponse }, { test: ENABLE_TEST_BYPASS })
+      await recordApplication(data.autorizacion, { step: "paso1", data, client: mockClientResponse }, { test: ENABLE_TEST_BYPASS, route })
 
       // Return success to proceed to step 2 (OTP)
       console.log("✅ TEST MODE: Step 1 completed, proceeding to step 2")
@@ -433,7 +436,7 @@ export async function submitStep1Form(data: Step1FormData): Promise<ServerAction
             client: null,
             error: { message: error instanceof Error ? error.message : `Error ${nextAction === "edit" ? "editing" : "creating"} client` },
           },
-          { test: ENABLE_TEST_BYPASS },
+          { test: ENABLE_TEST_BYPASS, route },
         )
         return {
           success: false,
@@ -455,7 +458,7 @@ export async function submitStep1Form(data: Step1FormData): Promise<ServerAction
         await recordApplication(
           data.autorizacion,
           { step: "paso1", data, client: null, error: { message: errorMessage, code: returnCode } },
-          { test: ENABLE_TEST_BYPASS },
+          { test: ENABLE_TEST_BYPASS, route },
         )
 
         return {
@@ -493,7 +496,7 @@ export async function submitStep1Form(data: Step1FormData): Promise<ServerAction
 
       // Record Step 1 with the successful client create/edit
       // If this write fails, the next event of this request carries the Step 1 data again.
-      step1Backup = (await recordApplication(data.autorizacion, { step: "paso1", data, client: mockClientResponse }, { test: ENABLE_TEST_BYPASS }))
+      step1Backup = (await recordApplication(data.autorizacion, { step: "paso1", data, client: mockClientResponse }, { test: ENABLE_TEST_BYPASS, route }))
         ? undefined
         : { data, client: mockClientResponse }
     } else {
@@ -517,7 +520,7 @@ export async function submitStep1Form(data: Step1FormData): Promise<ServerAction
         },
       }
 
-      step1Backup = (await recordApplication(data.autorizacion, { step: "paso1", data, client: mockClientResponse }, { test: ENABLE_TEST_BYPASS }))
+      step1Backup = (await recordApplication(data.autorizacion, { step: "paso1", data, client: mockClientResponse }, { test: ENABLE_TEST_BYPASS, route }))
         ? undefined
         : { data, client: mockClientResponse }
     }
@@ -559,7 +562,7 @@ export async function submitStep1Form(data: Step1FormData): Promise<ServerAction
         await recordApplication(
           data.autorizacion,
           { step: "error", errorStep: "otp", error: { message: baseMessage, code: tokenReturnCode }, step1: step1Backup },
-          { test: ENABLE_TEST_BYPASS },
+          { test: ENABLE_TEST_BYPASS, route },
         )
         return {
           success: false,
@@ -588,7 +591,7 @@ export async function submitStep1Form(data: Step1FormData): Promise<ServerAction
           await recordApplication(
             data.autorizacion,
             { step: "error", errorStep: "cupo", error: { message: error instanceof Error ? error.message : "Error validating credit limit" }, step1: step1Backup },
-            { test: ENABLE_TEST_BYPASS },
+            { test: ENABLE_TEST_BYPASS, route },
           )
           return {
             success: false,
@@ -611,7 +614,7 @@ export async function submitStep1Form(data: Step1FormData): Promise<ServerAction
           await recordApplication(
             data.autorizacion,
             { step: "error", errorStep: "cupo", error: { message: errorMessage, code: cupoReturnCode }, step1: step1Backup },
-            { test: ENABLE_TEST_BYPASS },
+            { test: ENABLE_TEST_BYPASS, route },
           )
 
           return {
@@ -631,7 +634,7 @@ export async function submitStep1Form(data: Step1FormData): Promise<ServerAction
         await recordApplication(
           data.autorizacion,
           { step: "cupo-validado", approvedAmount: cupoResponse.cupoAutorizado, cupoId: cupoResponse.idSolicitud, step1: step1Backup },
-          { test: ENABLE_TEST_BYPASS },
+          { test: ENABLE_TEST_BYPASS, route },
         )
 
         // Return success with approved amount and skipStep2 flag
@@ -648,12 +651,12 @@ export async function submitStep1Form(data: Step1FormData): Promise<ServerAction
       // Code 0: OTP token sent successfully, proceed to step 2
       console.log("✅ OTP token sent successfully")
       console.log(`   Message: ${tokenResponse.message}`)
-      await recordApplication(data.autorizacion, { step: "otp-enviado", step1: step1Backup }, { test: ENABLE_TEST_BYPASS })
+      await recordApplication(data.autorizacion, { step: "otp-enviado", step1: step1Backup }, { test: ENABLE_TEST_BYPASS, route })
     } catch (error) {
       // OTP sending failed - go to fallback
       console.error("❌ Error sending OTP token:", error)
       const errorMessage = error instanceof Error ? error.message : "Error al enviar el SMS. Por favor intenta de nuevo."
-      await recordApplication(data.autorizacion, { step: "error", errorStep: "otp", error: { message: errorMessage }, step1: step1Backup }, { test: ENABLE_TEST_BYPASS })
+      await recordApplication(data.autorizacion, { step: "error", errorStep: "otp", error: { message: errorMessage }, step1: step1Backup }, { test: ENABLE_TEST_BYPASS, route })
       return {
         success: false,
         error: errorMessage,
@@ -680,6 +683,7 @@ interface Step2FormData {
   phone: string
   token: string
   autorizacion?: string // Authorization number for end-to-end tracking
+  ruta?: Ruta // Product the applicant entered through; only recorded in applications. Default adelanto
 }
 
 /**
@@ -768,6 +772,7 @@ export async function resendToken(phone: string): Promise<ServerActionResponse> 
 }
 
 export async function submitStep2Form(data: Step2FormData): Promise<ServerActionResponse> {
+  const route = toRuta(data.ruta)
   // Validate security token (only client-side requests allowed)
   const isValid = await validateRequestSecurity()
   if (!isValid) {
@@ -818,7 +823,7 @@ export async function submitStep2Form(data: Step2FormData): Promise<ServerAction
       await recordApplication(
         data.autorizacion,
         { step: "cupo-validado", otpValidated: true, approvedAmount: TEST_APPROVED_AMOUNT, cupoId: TEST_ID_SOLICITUD },
-        { test: ENABLE_TEST_BYPASS },
+        { test: ENABLE_TEST_BYPASS, route },
       )
 
       // Return mock cupo data
@@ -853,7 +858,7 @@ export async function submitStep2Form(data: Step2FormData): Promise<ServerAction
         await recordApplication(
           data.autorizacion,
           { step: "error", errorStep: "otp", error: { message: error instanceof Error ? error.message : "Error validating token" } },
-          { test: ENABLE_TEST_BYPASS },
+          { test: ENABLE_TEST_BYPASS, route },
         )
         return {
           success: false,
@@ -879,7 +884,7 @@ export async function submitStep2Form(data: Step2FormData): Promise<ServerAction
         await recordApplication(
           data.autorizacion,
           { step: "error", errorStep: "otp", error: { message: errorMessage, code: returnCode } },
-          { test: ENABLE_TEST_BYPASS },
+          { test: ENABLE_TEST_BYPASS, route },
         )
 
         return {
@@ -908,7 +913,7 @@ export async function submitStep2Form(data: Step2FormData): Promise<ServerAction
       await recordApplication(
         data.autorizacion,
         { step: "cupo-validado", otpValidated: true, approvedAmount: TEST_APPROVED_AMOUNT, cupoId: TEST_ID_SOLICITUD },
-        { test: ENABLE_TEST_BYPASS },
+        { test: ENABLE_TEST_BYPASS, route },
       )
 
       return {
@@ -928,7 +933,7 @@ export async function submitStep2Form(data: Step2FormData): Promise<ServerAction
       await recordApplication(
         data.autorizacion,
         { step: "error", errorStep: "cupo", otpValidated: true, error: { message: error instanceof Error ? error.message : "Error validating credit limit" } },
-        { test: ENABLE_TEST_BYPASS },
+        { test: ENABLE_TEST_BYPASS, route },
       )
       return {
         success: false,
@@ -951,7 +956,7 @@ export async function submitStep2Form(data: Step2FormData): Promise<ServerAction
       await recordApplication(
         data.autorizacion,
         { step: "error", errorStep: "cupo", otpValidated: true, error: { message: errorMessage, code: cupoReturnCode } },
-        { test: ENABLE_TEST_BYPASS },
+        { test: ENABLE_TEST_BYPASS, route },
       )
 
       return {
@@ -971,7 +976,7 @@ export async function submitStep2Form(data: Step2FormData): Promise<ServerAction
     await recordApplication(
       data.autorizacion,
       { step: "cupo-validado", otpValidated: true, approvedAmount: cupoResponse.cupoAutorizado, cupoId: cupoResponse.idSolicitud },
-      { test: ENABLE_TEST_BYPASS },
+      { test: ENABLE_TEST_BYPASS, route },
     )
 
     // Return success with approved amount
@@ -1019,6 +1024,7 @@ interface Step3FormData {
   } | null
   otpHash?: string
   comisionPorcentaje?: number
+  ruta?: Ruta // Product the applicant entered through; only recorded in applications (grants nothing). Default adelanto
 }
 
 /**
@@ -1027,21 +1033,13 @@ interface Step3FormData {
  * @returns Response indicating success or failure
  */
 export async function submitStep3Form(data: Step3FormData): Promise<ServerActionResponse> {
+  const route = toRuta(data.ruta)
   // Validate security token (only client-side requests allowed)
   const isValid = await validateRequestSecurity()
   if (!isValid) {
     return {
       success: false,
       error: "Unauthorized request",
-      errorType: "disbursement",
-    }
-  }
-
-  // Aval route (contract §1, §7): Step 3 never disburses; only the guarantors job releases money.
-  if ((await getRutaAction()) === "aval") {
-    return {
-      success: false,
-      error: "Esta solicitud requiere avales: el desembolso no se realiza en este paso.",
       errorType: "disbursement",
     }
   }
@@ -1061,6 +1059,21 @@ export async function submitStep3Form(data: Step3FormData): Promise<ServerAction
       return {
         success: false,
         error: "All fields are required and valid",
+        errorType: "disbursement",
+      }
+    }
+
+    // Guarantor lock (contract §1, §7): the route grants nothing. An authorization with a guarantor
+    // request is only released by the guarantors job, never here; if that cannot be checked, no
+    // disbursement either (fail-closed). Applies to the test bypass too.
+    const lock = await checkStep3Disbursement(data.autorizacion)
+    if (!lock.allowed) {
+      return {
+        success: false,
+        error:
+          lock.reason === "guarantor_request"
+            ? "Esta solicitud se tramita con avales: el desembolso no se realiza en este paso."
+            : "No pudimos verificar tu solicitud en este momento. Intenta de nuevo en unos minutos.",
         errorType: "disbursement",
       }
     }
@@ -1099,7 +1112,7 @@ export async function submitStep3Form(data: Step3FormData): Promise<ServerAction
       await recordApplication(
         data.autorizacion,
         { step: "desembolsado", requestedAmount: data.monto, commission: data.comision, code: "0", message: "TEST MODE: disbursement bypassed" },
-        { test: ENABLE_TEST_BYPASS },
+        { test: ENABLE_TEST_BYPASS, route },
       )
 
       return {
@@ -1143,7 +1156,7 @@ export async function submitStep3Form(data: Step3FormData): Promise<ServerAction
           disbursement: { requestedAmount: data.monto, commission: data.comision },
           error: { message: release.error, code: release.returnCode },
         },
-        { test: ENABLE_TEST_BYPASS },
+        { test: ENABLE_TEST_BYPASS, route },
       )
       return {
         success: false,
@@ -1165,7 +1178,7 @@ export async function submitStep3Form(data: Step3FormData): Promise<ServerAction
         code: release.returnCode,
         message: release.hasCommissionIssue ? "Disbursed, commission not collected" : "Disbursed",
       },
-      { test: ENABLE_TEST_BYPASS },
+      { test: ENABLE_TEST_BYPASS, route },
     )
 
     return {
@@ -1183,7 +1196,7 @@ export async function submitStep3Form(data: Step3FormData): Promise<ServerAction
         disbursement: { requestedAmount: data.monto, commission: data.comision },
         error: { message: error instanceof Error ? error.message : "Unknown error processing disbursement" },
       },
-      { test: ENABLE_TEST_BYPASS },
+      { test: ENABLE_TEST_BYPASS, route },
     )
     return {
       success: false,

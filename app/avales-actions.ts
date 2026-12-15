@@ -15,18 +15,13 @@ import type {
   GuarantorAnswerInput,
   GuarantorRequestInput,
   GuarantorView,
-  Ruta,
   SubmitResult,
 } from "@/lib/avales/types"
 
 /**
- * Server actions for the guarantor route (contract docs/contracts/avales.md §5).
+ * Server actions for the guarantor route, `/telopresto` (contract docs/contracts/avales.md §5).
  * Never log DPI, full phones, tokens or storage response bodies from here.
  */
-
-function readRuta(): Ruta {
-  return process.env.TELOPRESTO_RUTA === "normal" ? "normal" : "aval"
-}
 
 function repoFromEnv() {
   const airtable = airtableFromEnv()
@@ -42,21 +37,16 @@ function describe(error: unknown): string {
   return error instanceof Error ? error.name : "unknown"
 }
 
-/** Which Step 3 to show: `TELOPRESTO_RUTA`, `aval` unless it is exactly `normal`. */
-export async function getRutaAction(): Promise<Ruta> {
-  return readRuta()
-}
-
 /** Submits in flight on this server instance, by authorization: a double click shares one call. */
 const inFlight = new Map<string, Promise<SubmitResult>>()
 
 /**
- * Paso 3b: validates again and stores the request with its three guarantors.
+ * Paso 3b (`/telopresto`): validates again and stores the request with its three guarantors.
  * Idempotent by `authorization`: a retry returns the existing request with `reused: true`.
+ * Once stored, Step 3 never disburses that authorization (lib/avales/disbursement-lock.ts).
  */
 export async function submitGuarantorRequest(input: GuarantorRequestInput): Promise<SubmitResult> {
   if (!(await validateSecurityToken())) return { ok: false, code: "unauthorized" }
-  if (readRuta() !== "aval") return { ok: false, code: "route_disabled" }
 
   const parsed = guarantorRequestSchema.safeParse(input)
   if (!parsed.success) return { ok: false, code: "validation", fieldErrors: toFieldErrors(parsed.error) }
@@ -89,7 +79,7 @@ export async function submitGuarantorRequest(input: GuarantorRequestInput): Prom
 }
 
 /**
- * /aval/<token>: which screen to render (contract §4).
+ * /telopresto/aval/<token>: which screen to render (contract §4).
  * Throws (without details) when storage is unavailable, so the route's error boundary handles it.
  */
 export async function getGuarantorView(token: string): Promise<GuarantorView> {
@@ -117,7 +107,7 @@ async function requestMeta(): Promise<AnswerMeta> {
 }
 
 /**
- * /aval/<token>: the guarantor accepts or rejects (contract §5, §6). The link token is the credential.
+ * /telopresto/aval/<token>: the guarantor accepts or rejects (contract §5, §6). The link token is the credential.
  * RENAP is always the real GTS API (RENAP_TOKEN), also with the test bypass; without the token,
  * `accept` answers `unavailable`.
  */

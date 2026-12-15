@@ -125,7 +125,8 @@ describe("step 1: invite", () => {
     expect([1, 2, 3].map((p) => w.g(p).fields.status)).toEqual(["invited", "invited", "invited"])
     expect(w.g(1).fields["invited-at"]).toBe(T0.toISOString())
     expect(report.links!.map((l) => l.position).sort()).toEqual([1, 2, 3])
-    for (const l of report.links!) expect(l.url).toMatch(new RegExp(`^${BASE}/aval/[A-Za-z0-9_-]{43}$`))
+    // The guarantor page lives under the guarantor product: /telopresto/aval/<token>.
+    for (const l of report.links!) expect(l.url).toMatch(new RegExp(`^${BASE}/telopresto/aval/[A-Za-z0-9_-]{43}$`))
     expect(await w.repo.view(w.tokenOf(report.links!, 1))).toMatchObject({ screen: "form", applicantName: "Solicitante Ficticio" })
     expect(w.sent.filter((m) => m.template === "guarantor_invitation").map((m) => m.to).sort()).toEqual(["55550001", "55550002", "55550003"])
     // Nothing left to invite on the next run.
@@ -390,7 +391,19 @@ describe("steps 2–5: quorum and release", () => {
   })
 
   describe("the release outcome is also recorded in applications", () => {
-    const appCalls = (w: Awaited<ReturnType<typeof world>>) => w.applications.mock.calls as unknown as [string, { step: string }, { test?: boolean }][]
+    const appCalls = (w: Awaited<ReturnType<typeof world>>) => w.applications.mock.calls as unknown as [string, { step: string }, { test?: boolean; route?: string }][]
+
+    it("every applications event of the job is recorded with route telopresto (it only processes guarantor requests)", async () => {
+      const w = await world("test")
+      await w.airtable.update("requests", [{ id: w.requestId, fields: { status: "quorum" } }])
+      await w.run({ cupo: async () => ({ ok: false, cupoAutorizado: 0, idSolicitud: "", message: "Sin cupo" }) })
+      const w2 = await world("test")
+      await w2.airtable.update("requests", [{ id: w2.requestId, fields: { status: "quorum" } }])
+      await w2.run()
+      const all = [...appCalls(w), ...appCalls(w2)]
+      expect(all.map((c) => c[1].step).sort()).toEqual(["desembolsado", "error"])
+      for (const c of all) expect(c[2].route).toBe("telopresto")
+    })
 
     it("a successful release records desembolsado with amount, commission, code and message (test mark from the request)", async () => {
       const w = await world("test")
@@ -399,7 +412,7 @@ describe("steps 2–5: quorum and release", () => {
       expect(w.applications).toHaveBeenCalledWith(
         "SIM-job-0001",
         { step: "desembolsado", requestedAmount: 1000, commission: 75, code: "0", message: "ok" },
-        { test: true },
+        { test: true, route: "telopresto" },
       )
     })
 
@@ -407,7 +420,7 @@ describe("steps 2–5: quorum and release", () => {
       const w = await world("real")
       await w.airtable.update("requests", [{ id: w.requestId, fields: { status: "quorum" } }])
       await w.run({ simulation: false, cupo: async () => ({ ok: true, cupoAutorizado: 3500, idSolicitud: "X", message: "" }) })
-      expect(appCalls(w)).toEqual([["REAL-job-0001", expect.objectContaining({ step: "desembolsado" }), { test: false }]])
+      expect(appCalls(w)).toEqual([["REAL-job-0001", expect.objectContaining({ step: "desembolsado" }), { test: false, route: "telopresto" }]])
     })
 
     it("a failed release records error/desembolso with the code and message", async () => {
@@ -418,7 +431,7 @@ describe("steps 2–5: quorum and release", () => {
       expect(w.applications).toHaveBeenCalledWith(
         "SIM-job-0001",
         { step: "error", errorStep: "desembolso", error: { message: "Rejected", code: "12" }, disbursement: { requestedAmount: 1000, commission: 75 } },
-        { test: true },
+        { test: true, route: "telopresto" },
       )
     })
 

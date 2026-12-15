@@ -7,7 +7,7 @@ import { guarantorAnswerSchema, toFieldErrors } from "./schema"
 import type { AnswerResult, GuarantorAnswer, GuarantorAnswerInput } from "./types"
 
 /**
- * The guarantor's answer on /aval/<token> (contract §5 `answerGuarantor`, §6 RENAP). Server-side only.
+ * The guarantor's answer on /telopresto/aval/<token> (contract §5 `answerGuarantor`, §6 RENAP). Server-side only.
  * - `reject` → `rejected`.
  * - `accept` → checks the confirmed data and the accepted declaration, then RENAP:
  *   match → `authorized` (the confirmed data replaces what the applicant typed);

@@ -61,7 +61,7 @@ describe("POST /api/jobs/guarantors", () => {
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body).toMatchObject({ ok: true, simulation: true, invited: 1 })
-    expect(body.links[0].url).toMatch(/^http:\/\/localhost:3020\/aval\/[A-Za-z0-9_-]{43}$/)
+    expect(body.links[0].url).toMatch(/^http:\/\/localhost:3020\/telopresto\/aval\/[A-Za-z0-9_-]{43}$/)
   })
 
   it("uses APP_BASE_URL for links when set", async () => {
@@ -69,7 +69,7 @@ describe("POST /api/jobs/guarantors", () => {
     vi.stubEnv("APP_BASE_URL", "https://app.example/")
     seedPendingGuarantor()
     const body = await (await call(`Bearer ${DEV_JOBS_SECRET}`)).json()
-    expect(body.links[0].url).toMatch(/^https:\/\/app\.example\/aval\//)
+    expect(body.links[0].url).toMatch(/^https:\/\/app\.example\/telopresto\/aval\//)
   })
 
   it("in production with the bypass on: no development secret, no links, and no invitation while WhatsApp is not integrated", async () => {

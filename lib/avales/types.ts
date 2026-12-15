@@ -1,10 +1,23 @@
 /**
- * Shared types for the guarantor ("aval") route. Imported by the client (Paso 3b, /aval/<token>)
- * and the server (app/avales-actions.ts, lib/avales/repo.ts). Contract: docs/contracts/avales.md.
+ * Shared types for the guarantor ("aval") route. Imported by the client (Paso 3b,
+ * /telopresto/aval/<token>) and the server (app/avales-actions.ts, lib/avales/repo.ts).
+ * Contract: docs/contracts/avales.md.
  */
 
-/** Which Step 3 the applicant sees. `TELOPRESTO_RUTA`, `aval` by default (contract §1). */
-export type Ruta = "aval" | "normal"
+/**
+ * The two products, one per URL (contract §1): `/adelanto` is the original flow (Steps 0–3, the
+ * disbursement happens in Step 3) and `/telopresto` the guarantor flow (Paso 3b, then review).
+ * Each applicant picks the entry point; the route grants nothing on the server, it is only recorded
+ * (`applications.route`). Values are exactly the options of that select.
+ */
+export const RUTAS = ["adelanto", "telopresto"] as const
+
+export type Ruta = (typeof RUTAS)[number]
+
+/** Narrows a value from the client to a `Ruta`; anything else is `adelanto` (the original flow). */
+export function toRuta(value: unknown): Ruta {
+  return value === "telopresto" ? "telopresto" : "adelanto"
+}
 
 /** Relationship options, exactly as stored in the `guarantors.relationship` select (contract §2). */
 export const RELATIONSHIPS = [
@@ -90,8 +103,6 @@ export type SubmitErrorCode =
   | "validation"
   /** Missing or invalid security token (same check as the other server actions). */
   | "unauthorized"
-  /** `TELOPRESTO_RUTA` is `normal`: the guarantor route is off. */
-  | "route_disabled"
   /** Storage is not configured or did not answer. Safe to retry: the call is idempotent. */
   | "unavailable"
 
@@ -114,7 +125,7 @@ export type SubmitResult =
     }
   | { ok: false; code: SubmitErrorCode; fieldErrors?: FieldErrors }
 
-/** Fields shown on every /aval/<token> screen except `invalid`. Never data from the other guarantors. */
+/** Fields shown on every /telopresto/aval/<token> screen except `invalid`. Never data from the other guarantors. */
 export interface GuarantorViewBase {
   /**
    * Full name of the applicant, trimmed, so the guarantor knows exactly who is asking for support.
@@ -130,7 +141,7 @@ export interface GuarantorViewBase {
 }
 
 /**
- * What /aval/<token> renders (contract §4), discriminated by `screen`:
+ * What /telopresto/aval/<token> renders (contract §4), discriminated by `screen`:
  * - `form`: guarantor `pending`, `invited` or `identity_mismatch`, and the request still `pending_guarantors` and not past `expiresAt`.
  * - `answered`: the guarantor already authorized or rejected.
  * - `closed`: the request was resolved (quorum, rejected, released…) or the guarantor was closed.

@@ -1,5 +1,6 @@
 import { AirtableError, airtableFromEnv, formulaString, type AirtableClient, type AirtableRecord, type Fields, type UpsertResult } from "@/lib/airtable"
 import type { QueryClientResponse } from "@/lib/soap-client"
+import { RUTAS, type Ruta } from "@/lib/avales/types"
 
 /**
  * The `applications` table: one record per request (`authorization`), created in Step 1 and
@@ -100,6 +101,11 @@ export interface Step1Snapshot {
 export interface RecordOptions {
   /** ENABLE_TEST_BYPASS: mark the record as test data. */
   test?: boolean
+  /**
+   * The product the request came through (`route` select: `adelanto` or `telopresto`). Written with
+   * every event that carries it; anything else is left out. Absent: the field is not touched.
+   */
+  route?: Ruta
   /** Defaults to a time-boxed client from AIRTABLE_TOKEN / AIRTABLE_BASE_ID. */
   airtable?: AirtableClient | null
   now?: () => Date
@@ -112,6 +118,7 @@ const FREQUENCY_OPTIONS = new Set(["M", "Q", "mensual"])
 const WS_FREQUENCY_OPTIONS = new Set(["M", "Q", "mensual", "quincenal"])
 const WS_STATUS_OPTIONS = new Set(["A", "ACTIVE"])
 const WS_ACCEPTS_TERMS_OPTIONS = new Set(["N", "S"])
+const ROUTE_OPTIONS = new Set<string>(RUTAS)
 
 const AUTHORIZATION_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 
@@ -305,6 +312,7 @@ export async function recordApplication(
     ...patchFields(patch, nowIso),
     "updated-at": nowIso,
     ...(opts.test ? { test: true } : {}),
+    ...(option(opts.route, ROUTE_OPTIONS) ? { route: opts.route } : {}),
   }
   const byAuthorization = (airtable: AirtableClient) =>
     airtable.list<{ attempts?: number }>(APPLICATIONS_TABLE, { filterByFormula: `{authorization} = ${formulaString(authorization)}` })

@@ -5,7 +5,9 @@ import { withFakeRenapApi, type RenapCall } from "./avales-fake-renap"
 import { generateToken, hashToken } from "@/lib/avales/tokens"
 import { DECLARATION_TEXT } from "@/lib/avales/declaration"
 import type { GuarantorRequestInput } from "@/lib/avales/types"
-import { answerGuarantor, getGuarantorView, getRutaAction, submitGuarantorRequest } from "@/app/avales-actions"
+import { checkStep3Disbursement } from "@/lib/avales/disbursement-lock"
+import * as avalesActions from "@/app/avales-actions"
+import { answerGuarantor, getGuarantorView, submitGuarantorRequest } from "@/app/avales-actions"
 
 const PII = [
   "55559999",
@@ -57,7 +59,6 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fake.fetch)
   vi.stubEnv("AIRTABLE_TOKEN", "test-airtable-token")
   vi.stubEnv("AIRTABLE_BASE_ID", "appTEST0000000000")
-  vi.stubEnv("TELOPRESTO_RUTA", "")
   logs = []
   for (const level of ["log", "info", "warn", "error", "debug"] as const) {
     vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
@@ -76,13 +77,9 @@ function expectNoPiiInLogs(extra: string[] = []) {
   for (const value of [...PII, ...extra]) expect(all).not.toContain(value)
 }
 
-describe("getRutaAction", () => {
-  it("is aval by default and normal only when set to normal", async () => {
-    expect(await getRutaAction()).toBe("aval")
-    vi.stubEnv("TELOPRESTO_RUTA", "normal")
-    expect(await getRutaAction()).toBe("normal")
-    vi.stubEnv("TELOPRESTO_RUTA", "otra-cosa")
-    expect(await getRutaAction()).toBe("aval")
+describe("the route lives in the URL, not on the server", () => {
+  it("there is no server action that answers the route", () => {
+    expect(Object.keys(avalesActions).sort()).toEqual(["answerGuarantor", "getGuarantorView", "submitGuarantorRequest"])
   })
 })
 
@@ -128,10 +125,11 @@ describe("submitGuarantorRequest", () => {
     expect(fake.calls).toHaveLength(0)
   })
 
-  it("refuses when the route is normal", async () => {
-    vi.stubEnv("TELOPRESTO_RUTA", "normal")
-    expect(await submitGuarantorRequest(input())).toEqual({ ok: false, code: "route_disabled" })
-    expect(fake.calls).toHaveLength(0)
+  it("always accepts a valid request (no route switch) and, once stored, Step 3 never disburses it", async () => {
+    expect(await checkStep3Disbursement(input().authorization)).toEqual({ allowed: true })
+    expect(await submitGuarantorRequest(input())).toMatchObject({ ok: true, reused: false })
+    expect(await checkStep3Disbursement(input().authorization)).toEqual({ allowed: false, reason: "guarantor_request" })
+    expectNoPiiInLogs()
   })
 
   it("is unavailable without storage configuration", async () => {
