@@ -30,7 +30,7 @@ import Step3bAvales, {
   validateGuarantors,
   type GuarantorDraft,
 } from "@/components/steps/step-3b-avales"
-import Step3cEnRevision, { formatTimeLeft } from "@/components/steps/step-3c-en-revision"
+import Step3cEnRevision from "@/components/steps/step-3c-en-revision"
 import { RELATIONSHIPS, STEP3_LOCK_MESSAGES, SUBMIT_LOCK_MESSAGES } from "@/lib/avales/types"
 
 const m = (fn: unknown) => fn as ReturnType<typeof vi.fn>
@@ -522,7 +522,8 @@ describe("en revisión", () => {
     expect(html).toContain("48 horas")
     expect(html).toContain("WhatsApp")
     expect(html).toContain("cerrar esta pantalla")
-    expect(html).toMatch(/47:5\d h/)
+    expect(html).not.toContain("Tiempo restante")
+    expect(html).not.toMatch(/\d+:\d{2} h/)
   })
 
   it("a reused request shows the stored amount and says it was already received", () => {
@@ -554,12 +555,5 @@ describe("en revisión", () => {
     const store = fakeStore()
     await requestGuarantors(formData, validGuarantors(), store)
     expect(store.setGuarantorRequest).toHaveBeenCalledWith(expect.objectContaining({ reused: true, open: false }))
-  })
-
-  it("time left is h:mm and never negative", () => {
-    const now = Date.parse("2026-11-22T12:00:00Z")
-    expect(formatTimeLeft("2026-11-24T11:52:00Z", now)).toBe("47:52 h")
-    expect(formatTimeLeft("2026-11-22T11:00:00Z", now)).toBe("0:00 h")
-    expect(formatTimeLeft("not a date", now)).toBeNull()
   })
 })

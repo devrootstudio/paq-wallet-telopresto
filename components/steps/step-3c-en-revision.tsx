@@ -1,17 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
 import { useWizardStore } from "@/lib/store"
-
-/** Hours and minutes left until `expiresAt`, as "47:52 h". Never negative. */
-export function formatTimeLeft(expiresAt: string, now: number = Date.now()): string | null {
-  const end = Date.parse(expiresAt)
-  if (Number.isNaN(end)) return null
-  const minutes = Math.max(0, Math.floor((end - now) / 60_000))
-  const h = Math.floor(minutes / 60)
-  const m = minutes % 60
-  return `${h}:${String(m).padStart(2, "0")} h`
-}
 
 /**
  * Shown once the guarantor request is saved ("en revisión", pending_guarantors).
@@ -21,13 +10,6 @@ export default function Step3cEnRevision() {
   const { guarantorRequest } = useWizardStore()
   const reused = guarantorRequest?.reused ?? false
   const amount = guarantorRequest?.amount ?? null
-  // Re-render every minute so the time left keeps moving while the screen is open.
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 60_000)
-    return () => clearInterval(id)
-  }, [])
-  const timeLeft = guarantorRequest ? formatTimeLeft(guarantorRequest.expiresAt, now) : null
 
   // A retry over a request that already expired or was resolved: nothing is in review any more.
   if (guarantorRequest?.reused && !guarantorRequest.open) {
@@ -80,12 +62,6 @@ export default function Step3cEnRevision() {
             <p className="text-sm text-paq-green leading-relaxed">
               Necesitamos que <span className="font-bold">2 de tus 3 avales</span> aprueben en las{" "}
               <span className="font-bold">próximas 48 horas</span>.
-              {timeLeft && (
-                <>
-                  {" "}
-                  Tiempo restante: <span className="font-bold">{timeLeft}</span>.
-                </>
-              )}
             </p>
           </div>
           <div className="flex items-start gap-3">
