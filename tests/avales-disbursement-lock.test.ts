@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { createAirtableClient } from "@/lib/airtable"
-import { checkStep3Disbursement, LOCK_BUDGET_MS } from "@/lib/avales/disbursement-lock"
+import { checkGuarantorSubmit, checkStep3Disbursement, LOCK_BUDGET_MS } from "@/lib/avales/disbursement-lock"
 import { createFakeAirtable } from "./avales-fake-airtable"
 
 // Fictitious data only.
@@ -104,4 +104,45 @@ describe("Step 3 guarantor lock", () => {
     expect(elapsed).toBeLessThan(LOCK_BUDGET_MS + 1500)
     expect(logs.join("\n")).toContain("TIMEOUT")
   }, 10_000)
+})
+
+describe("guarantor submit lock", () => {
+  it("allowed without a disbursement; blocked by step desembolsado, disbursed-at or disbursement-code", async () => {
+    expect(await checkGuarantorSubmit(AUTH, { airtable: airtable() })).toEqual({ allowed: true })
+    fake.seed("applications", { authorization: AUTH, step: "otp-enviado" })
+    expect(await checkGuarantorSubmit(AUTH, { airtable: airtable() })).toEqual({ allowed: true })
+    for (const fields of [{ step: "desembolsado" }, { "disbursed-at": "2026-12-14T10:00:00.000Z" }, { "disbursement-code": "34" }]) {
+      fake = createFakeAirtable()
+      fake.seed("applications", { authorization: AUTH, ...fields })
+      expect(await checkGuarantorSubmit(AUTH, { airtable: airtable() })).toEqual({ allowed: false, reason: "already_disbursed" })
+    }
+    expectOnlyPrefixInLogs()
+  })
+
+  it("an existing guarantor request is allowed (idempotent retry) without reading applications", async () => {
+    fake.seed("requests", { authorization: AUTH })
+    fake.seed("applications", { authorization: AUTH, step: "desembolsado" })
+    expect(await checkGuarantorSubmit(AUTH, { airtable: airtable() })).toEqual({ allowed: true })
+    expect(fake.calls.map((c) => new URL(c.url).pathname.split("/").pop())).toEqual(["requests"])
+  })
+
+  it("reads only the disbursement fields of applications", async () => {
+    await checkGuarantorSubmit(AUTH, { airtable: airtable() })
+    const url = new URL(fake.calls[1].url)
+    expect(url.pathname.endsWith("/applications")).toBe(true)
+    expect(url.searchParams.getAll("fields[]")).toEqual(["step", "disbursed-at", "disbursement-code"])
+    expect(url.searchParams.get("filterByFormula")).toBe(`{authorization} = '${AUTH}'`)
+  })
+
+  it("fail-closed: Airtable error on either read, not configured or malformed authorization", async () => {
+    fake.failOn("GET", "requests", 503)
+    expect(await checkGuarantorSubmit(AUTH, { airtable: airtable() })).toEqual({ allowed: false, reason: "unverified" })
+    fake.failOn("GET", "applications", 500)
+    expect(await checkGuarantorSubmit(AUTH, { airtable: airtable() })).toEqual({ allowed: false, reason: "unverified" })
+    expect(await checkGuarantorSubmit(AUTH, { airtable: null })).toEqual({ allowed: false, reason: "unverified" })
+    expect(await checkGuarantorSubmit(` ${AUTH}`, { airtable: airtable() })).toEqual({ allowed: false, reason: "unverified" })
+    vi.stubEnv("AIRTABLE_TOKEN", "")
+    expect(await checkGuarantorSubmit(AUTH)).toEqual({ allowed: false, reason: "unverified" })
+    expectOnlyPrefixInLogs()
+  })
 })

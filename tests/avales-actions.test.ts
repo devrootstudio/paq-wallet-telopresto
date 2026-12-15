@@ -125,6 +125,44 @@ describe("submitGuarantorRequest", () => {
     expect(fake.calls).toHaveLength(0)
   })
 
+  it("an authorization Step 3 already disbursed is refused: already_disbursed, nothing created", async () => {
+    for (const fields of [{ step: "desembolsado" }, { step: "error", "disbursed-at": "2026-12-14T10:00:00.000Z" }, { step: "error", "disbursement-code": "0" }]) {
+      fake = createFakeAirtable()
+      vi.stubGlobal("fetch", fake.fetch)
+      fake.seed("applications", { authorization: input().authorization, ...fields })
+      expect(await submitGuarantorRequest(input())).toEqual({ ok: false, code: "already_disbursed" })
+      expect(fake.rows("requests")).toHaveLength(0)
+      expect(fake.rows("guarantors")).toHaveLength(0)
+    }
+    expect(logs.join("\n")).toContain("already disbursed by Step 3")
+    expectNoPiiInLogs([input().authorization])
+  })
+
+  it("not disbursed (no applications record, or one that never disbursed): created as before", async () => {
+    fake.seed("applications", { authorization: input().authorization, step: "cupo-validado" })
+    fake.seed("applications", { authorization: "otra-autorizacion", step: "desembolsado" })
+    expect(await submitGuarantorRequest(input())).toMatchObject({ ok: true, reused: false })
+    expect(await submitGuarantorRequest(input("TEST-AVALES-actions-0002"))).toMatchObject({ ok: true, reused: false })
+    expect(fake.rows("requests")).toHaveLength(2)
+  })
+
+  it("a retry over an existing request keeps answering it, even after the job recorded the release", async () => {
+    const first = await submitGuarantorRequest(input())
+    fake.seed("applications", { authorization: input().authorization, step: "desembolsado", "disbursement-code": "0" })
+    expect(await submitGuarantorRequest(input())).toEqual({ ...first, reused: true })
+  })
+
+  it("the disbursement cannot be checked (Airtable down): verify_unavailable, nothing created, no PII nor body logged", async () => {
+    fake.failNext(503, JSON.stringify({ error: { type: "SERVER_ERROR", message: "echo 0000000000001 55550001 Aval Uno" } }))
+    expect(await submitGuarantorRequest(input())).toEqual({ ok: false, code: "verify_unavailable" })
+    fake.failOn("GET", "applications", 500)
+    expect(await submitGuarantorRequest(input())).toEqual({ ok: false, code: "verify_unavailable" })
+    expect(fake.rows("requests")).toHaveLength(0)
+    expect(logs.join("\n")).toContain("submit lock")
+    expect(logs.join("\n")).not.toContain("echo")
+    expectNoPiiInLogs([input().authorization])
+  })
+
   it("always accepts a valid request (no route switch) and, once stored, Step 3 never disburses it", async () => {
     expect(await checkStep3Disbursement(input().authorization)).toEqual({ allowed: true })
     expect(await submitGuarantorRequest(input())).toMatchObject({ ok: true, reused: false })
@@ -139,7 +177,12 @@ describe("submitGuarantorRequest", () => {
   })
 
   it("on a storage error answers unavailable and logs no PII nor response body", async () => {
-    fake.failNext(500, JSON.stringify({ error: { type: "SERVER_ERROR", message: "echo 0000000000001 55550001 Aval Uno" } }))
+    // The submit lock reads twice (requests, applications); the store's first call fails.
+    const base = fake.fetch
+    vi.stubGlobal("fetch", (async (url: string | URL | Request, init?: RequestInit) => {
+      if (fake.calls.length === 2) fake.failNext(500, JSON.stringify({ error: { type: "SERVER_ERROR", message: "echo 0000000000001 55550001 Aval Uno" } }))
+      return base(url, init)
+    }) as typeof fetch)
     expect(await submitGuarantorRequest(input())).toEqual({ ok: false, code: "unavailable" })
     expect(logs.join("\n")).toContain("[avales] submit failed: 500 SERVER_ERROR")
     expectNoPiiInLogs()

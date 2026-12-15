@@ -103,8 +103,18 @@ export type SubmitErrorCode =
   | "validation"
   /** Missing or invalid security token (same check as the other server actions). */
   | "unauthorized"
+  /** This authorization was already disbursed in Step 3 (`/adelanto`): it cannot also go through guarantors. Not retryable. */
+  | "already_disbursed"
+  /** Whether it was already disbursed could not be checked (storage did not answer): nothing was created. Safe to retry. */
+  | "verify_unavailable"
   /** Storage is not configured or did not answer. Safe to retry: the call is idempotent. */
   | "unavailable"
+
+/** Suggested text for the applicant for the submit lock codes (Paso 3b). */
+export const SUBMIT_LOCK_MESSAGES = {
+  already_disbursed: "Esta solicitud ya fue desembolsada: no puede tramitarse también con avales.",
+  verify_unavailable: "No pudimos verificar tu solicitud en este momento. Intenta de nuevo en unos minutos.",
+} as const satisfies Partial<Record<SubmitErrorCode, string>>
 
 export type SubmitResult =
   | {
