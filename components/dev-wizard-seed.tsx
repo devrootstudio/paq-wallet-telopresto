@@ -92,7 +92,8 @@ export function DevWizardSeed() {
         edad: demo.edad,
         estadoCivil: demo.estadoCivil,
         domicilio: demo.domicilio,
-        ...(searchParams.get("empresa") === "otra"
+        // /telopresto always types the company (general public); /adelanto only uses listed companies.
+        ...(searchParams.get("empresa") === "otra" || useWizardStore.getState().ruta === "telopresto"
           ? {
               empresa: "Comercial Ejemplo, S.A.",
               empresaOtra: true,

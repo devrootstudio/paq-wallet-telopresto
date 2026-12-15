@@ -1,3 +1,5 @@
+import type { Ruta } from "@/lib/avales/types"
+
 export interface EmpresaOption {
   value: string
   label: string
@@ -56,4 +58,15 @@ export function validarEmpresaOtra(data: {
   const direccion = normalizarTexto(data.empresaDireccion)
   if (direccion.length < 10 || direccion.length > 300) errors.empresaDireccion = EMPRESA_OTRA_MENSAJES.direccion
   return errors
+}
+
+/**
+ * Whether the company is typed by hand, by product: /telopresto is for the general public, so the
+ * company is always typed (no list); /adelanto only offers the companies already in the list.
+ * Without a product (should not happen) the stored choice is kept.
+ */
+export function empresaOtraDeRuta(ruta: Ruta | null, empresaOtra: boolean): boolean {
+  if (ruta === "telopresto") return true
+  if (ruta === "adelanto") return false
+  return empresaOtra
 }

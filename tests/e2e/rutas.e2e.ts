@@ -46,6 +46,21 @@ test("Paso 3: /adelanto desembolsa, /telopresto lleva a los avales", async ({ pa
   await expect(page.getByText("Último paso: solicita tus avales")).toBeVisible()
 })
 
+test("Paso 1: /adelanto solo ofrece las empresas de la lista, /telopresto pide los datos de la empresa", async ({ page }) => {
+  await page.goto("/adelanto?devStep=1")
+  const empresa = page.locator("select").first()
+  await expect(empresa).toBeVisible()
+  await expect(empresa.locator("option", { hasText: "Otra" })).toHaveCount(0)
+  await expect(page.locator("#empresa-otra-nombre")).toHaveCount(0)
+
+  await page.goto("/telopresto?devStep=1")
+  await expect(page.getByText("Datos de la empresa donde trabajas")).toBeVisible()
+  await expect(page.locator("#empresa-otra-nombre")).toBeVisible()
+  await expect(page.locator("#empresa-otra-telefono")).toBeVisible()
+  await expect(page.locator("#empresa-otra-direccion")).toBeVisible()
+  await expect(page.getByText("Selecciona tu empresa")).toHaveCount(0)
+})
+
 test("/aval/<token> ya no existe: la página del aval vive en /telopresto/aval/<token>", async ({ request }) => {
   const old = await request.get("/aval/token-de-prueba", { maxRedirects: 0 })
   expect(old.status()).toBe(404)

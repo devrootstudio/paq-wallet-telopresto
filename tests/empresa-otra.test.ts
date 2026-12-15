@@ -12,7 +12,7 @@ vi.mock("@/app/actions", () => ({ submitStep1Form: vi.fn(async () => ({ success:
 vi.mock("@/app/avales-actions", () => ({ submitGuarantorRequest: vi.fn() }))
 
 import { submitStep1Form } from "@/app/actions"
-import { EMPRESAS_GT, EMPRESA_OTRA, cambioDeEmpresa, normalizarTexto, validarEmpresaOtra } from "@/lib/empresas"
+import { EMPRESAS_GT, EMPRESA_OTRA, cambioDeEmpresa, empresaOtraDeRuta, normalizarTexto, validarEmpresaOtra } from "@/lib/empresas"
 import { useWizardStore } from "@/lib/store"
 import { handleStep1Submit } from "@/lib/step-handlers"
 import Step1Form from "@/components/steps/step-1-form"
@@ -99,26 +99,46 @@ describe("company select", () => {
   })
 })
 
+describe("company by product", () => {
+  it("/telopresto always types the company, /adelanto never; without a product the stored choice stays", () => {
+    expect(empresaOtraDeRuta("telopresto", false)).toBe(true)
+    expect(empresaOtraDeRuta("adelanto", true)).toBe(false)
+    expect(empresaOtraDeRuta(null, true)).toBe(true)
+    expect(empresaOtraDeRuta(null, false)).toBe(false)
+  })
+})
+
 describe("Step 1 form", () => {
-  it("listed company: 'Otra' is an option and the extra fields are hidden", () => {
-    const html = renderToStaticMarkup(createElement(Step1Form))
-    expect(html).toContain(`<option value="${EMPRESA_OTRA.value}">Otra</option>`)
-    // "Otra" comes after every listed company
-    expect(html.lastIndexOf(EMPRESAS_GT[EMPRESAS_GT.length - 1].label)).toBeLessThan(html.indexOf(">Otra</option>"))
+  const render = (ruta: "adelanto" | "telopresto", formData: object = {}) => {
+    view.state = { ...view.state, ruta, formData: { ...(view.state.formData as object), ...formData } }
+    return renderToStaticMarkup(createElement(Step1Form))
+  }
+
+  it("/adelanto: only the listed companies, no 'Otra' option and no typed company fields", () => {
+    const html = render("adelanto")
+    expect(html).toContain("Selecciona tu empresa")
+    expect(html).toContain(EMPRESAS_GT[EMPRESAS_GT.length - 1].label)
+    expect(html).not.toContain(`value="${EMPRESA_OTRA.value}"`)
+    expect(html).not.toContain(">Otra</option>")
     expect(html).not.toContain("Nombre de la empresa")
     expect(html).not.toContain("Teléfono de la empresa")
   })
 
-  it("'Otra': name, phone (0000 0000) and address of the company appear, and the form is enabled", () => {
-    view.state = { ...view.state, formData: { ...(view.state.formData as object), ...OTRA } }
-    const html = renderToStaticMarkup(createElement(Step1Form))
+  it("/adelanto ignores a stored 'Otra' (e.g. a leftover state): the typed fields stay hidden", () => {
+    const html = render("adelanto", OTRA)
+    expect(html).not.toContain("Nombre de la empresa")
+  })
+
+  it("/telopresto: no company list; name, phone (0000 0000) and address are typed, and the form is enabled", () => {
+    const html = render("telopresto", { ...OTRA, empresaOtra: false })
+    expect(html).not.toContain(EMPRESAS_GT[0].label)
+    expect(html).not.toContain("Selecciona tu empresa")
+    expect(html).toContain("Datos de la empresa donde trabajas")
     expect(html).toContain("Nombre de la empresa")
     expect(html).toContain('value="Comercial Ejemplo, S.A."')
     expect(html).toContain("Teléfono de la empresa")
     expect(html).toContain('value="1900 0002"')
     expect(html).toContain("Dirección de la empresa")
-    expect(html).not.toContain("Selecciona tu empresa para habilitar")
-    expect(html).toContain('<option value="otra" selected="">Otra</option>')
   })
 })
 
@@ -140,8 +160,18 @@ describe("Step 1 submit", () => {
     })
   })
 
-  it("a listed company sends no phone or address", async () => {
-    await handleStep1Submit({ ...step1, ...LISTA, empresaTelefono: "leftover", empresaDireccion: "leftover" }, store())
+  it("/telopresto sends the company as typed even if the store still says it was listed", async () => {
+    await handleStep1Submit({ ...step1, ...OTRA, empresaOtra: false }, store())
+    expect(m(submitStep1Form).mock.calls[0][0]).toMatchObject({
+      empresaOtra: true, empresaTelefono: "19000002", empresaDireccion: "4a. Calle 5-67, Zona 1, Ciudad de Guatemala",
+    })
+  })
+
+  it("/adelanto: a listed company sends no phone or address, even with a stored 'Otra'", async () => {
+    await handleStep1Submit(
+      { ...step1, ...LISTA, empresaOtra: true, empresaTelefono: "leftover", empresaDireccion: "leftover" },
+      { ...store(), ruta: "adelanto" as const },
+    )
     expect(m(submitStep1Form).mock.calls[0][0]).toMatchObject({
       empresa: EMPRESAS_GT[0].label, empresaOtra: false, empresaTelefono: "", empresaDireccion: "",
     })
