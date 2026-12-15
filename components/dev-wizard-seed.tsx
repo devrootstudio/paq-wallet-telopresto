@@ -5,6 +5,17 @@ import { useSearchParams } from "next/navigation"
 import { useWizardStore } from "@/lib/store"
 
 /**
+ * A new demo authorization on every load. A fixed one would trip the server locks: once Step 3
+ * (/adelanto) or Paso 3b (/telopresto) used it, the other product refuses it.
+ * Same shape the server accepts: letters, digits, `_` and `-`, up to 64.
+ */
+export function demoAutorizacion(): string {
+  const bytes = new Uint8Array(8)
+  globalThis.crypto.getRandomValues(bytes)
+  return `DEV-DEMO-${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`
+}
+
+/**
  * Development-only: seed wizard step via ?devStep=0..5 for screenshots / QA.
  * The product comes from the page (the Wizard sets it before this runs): /adelanto?devStep=3 shows
  * the disbursement, /telopresto?devStep=3 the "Solicitar aval" button.
@@ -43,7 +54,7 @@ export function DevWizardSeed() {
       startDate: "12-03-2021",
       salary: "5,200.00",
       paymentFrequency: "quincenal" as const,
-      autorizacion: "AUTH-DOC-2025-EXAMPLE",
+      autorizacion: demoAutorizacion(),
       idSolicitud: "SOL-PAQ-88421",
       approvedAmount: 3500,
       requestedAmount: 2500,

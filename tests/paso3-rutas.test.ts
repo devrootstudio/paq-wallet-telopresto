@@ -17,6 +17,7 @@ import AdelantoPage from "@/app/adelanto/page"
 import TeloprestoPage from "@/app/telopresto/page"
 import Root from "@/app/page"
 import { adelantoUrl } from "@/app/adelanto/url"
+import { demoAutorizacion } from "@/components/dev-wizard-seed"
 
 const s = () => useWizardStore.getState()
 
@@ -61,6 +62,14 @@ describe("one product per URL", () => {
     syncRuta("telopresto", s())
     s().reset()
     expect(s().ruta).toBe("telopresto")
+  })
+})
+
+describe("dev seed (?devStep=)", () => {
+  it("uses a new well-formed authorization on every load, so the locks never block the demo", () => {
+    const seen = new Set(Array.from({ length: 50 }, () => demoAutorizacion()))
+    expect(seen.size).toBe(50)
+    for (const a of seen) expect(a).toMatch(/^DEV-DEMO-[0-9a-f]{16}$/)
   })
 })
 

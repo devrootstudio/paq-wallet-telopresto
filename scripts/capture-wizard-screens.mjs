@@ -79,9 +79,11 @@ async function main() {
   const md = [
     "# Flujo Adelanto de Salario — capturas (dev)",
     "",
-    "Generadas con `/adelanto?devStep=` (0..5) y `/telopresto?devStep=` (3, 3b, 3c) en modo desarrollo.",
+    "Un producto por URL: `/adelanto` (flujo de siempre, desembolso en el Paso 3) y `/telopresto` (flujo con avales: Paso 3b y \"en revisión\"). `/` redirige a `/adelanto` con la misma query.",
     "",
-    ...steps.map((s) => `## ${s.title}\n\n![](${s.file})\n`),
+    "Generadas con `/adelanto?devStep=` (0..5) y `/telopresto?devStep=` (3, 3b, 3c) en modo desarrollo. Regenerar: `BASE_URL=http://localhost:3020 node scripts/capture-wizard-screens.mjs`.",
+    "",
+    ...steps.map((s) => `## ${s.title}\n\nURL: \`${s.path}?${s.query}\`\n\n![](${s.file})\n`),
   ].join("\n")
 
   fs.writeFileSync(path.join(outDir, "README.md"), md, "utf8")
