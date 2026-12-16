@@ -42,7 +42,8 @@ export default function DevSolicitud() {
     store.reset()
     store.updateFormData({ ...APPLICANT, autorizacion: authorization, idSolicitud: "TEST-001", approvedAmount: 3500 })
     store.updateFormData({ requestedAmount: Number.isFinite(monto) && monto >= 100 && monto <= 3500 ? monto : 2500 })
-    store.setRuta("aval")
+    // Same product as /telopresto, where the real Paso 3b lives.
+    store.setRuta("telopresto")
     store.setAvalStage("avales")
     useWizardStore.setState({ step: 3, isLoading: false })
     setAuth(authorization)

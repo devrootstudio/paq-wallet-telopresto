@@ -1,10 +1,23 @@
 /**
- * Shared types for the guarantor ("aval") route. Imported by the client (Paso 3b, /aval/<token>)
- * and the server (app/avales-actions.ts, lib/avales/repo.ts). Contract: docs/contracts/avales.md.
+ * Shared types for the guarantor ("aval") route. Imported by the client (Paso 3b,
+ * /telopresto/aval/<token>) and the server (app/avales-actions.ts, lib/avales/repo.ts).
+ * Contract: docs/contracts/avales.md.
  */
 
-/** Which Step 3 the applicant sees. `TELOPRESTO_RUTA`, `aval` by default (contract §1). */
-export type Ruta = "aval" | "normal"
+/**
+ * The two products, one per URL (contract §1): `/adelanto` is the original flow (Steps 0–3, the
+ * disbursement happens in Step 3) and `/telopresto` the guarantor flow (Paso 3b, then review).
+ * Each applicant picks the entry point; the route grants nothing on the server, it is only recorded
+ * (`applications.route`). Values are exactly the options of that select.
+ */
+export const RUTAS = ["adelanto", "telopresto"] as const
+
+export type Ruta = (typeof RUTAS)[number]
+
+/** Narrows a value from the client to a `Ruta`; anything else is `adelanto` (the original flow). */
+export function toRuta(value: unknown): Ruta {
+  return value === "telopresto" ? "telopresto" : "adelanto"
+}
 
 /** Relationship options, exactly as stored in the `guarantors.relationship` select (contract §2). */
 export const RELATIONSHIPS = [
@@ -90,10 +103,28 @@ export type SubmitErrorCode =
   | "validation"
   /** Missing or invalid security token (same check as the other server actions). */
   | "unauthorized"
-  /** `TELOPRESTO_RUTA` is `normal`: the guarantor route is off. */
-  | "route_disabled"
+  /** This authorization was already disbursed in Step 3 (`/adelanto`): it cannot also go through guarantors. Not retryable. */
+  | "already_disbursed"
+  /** Whether it was already disbursed could not be checked (storage did not answer): nothing was created. Safe to retry. */
+  | "verify_unavailable"
   /** Storage is not configured or did not answer. Safe to retry: the call is idempotent. */
   | "unavailable"
+
+/** Suggested text for the applicant for the submit lock codes (Paso 3b). */
+export const SUBMIT_LOCK_MESSAGES = {
+  already_disbursed: "Esta solicitud ya fue desembolsada: no puede tramitarse también con avales.",
+  verify_unavailable: "No pudimos verificar tu solicitud en este momento. Intenta de nuevo en unos minutos.",
+} as const satisfies Partial<Record<SubmitErrorCode, string>>
+
+/**
+ * `error` of submitStep3Form when it refuses to disburse (`errorType: "disbursement"`). Shared so
+ * the client can recognize them: `guarantor_request` for a `/telopresto` request or an authorization
+ * with a guarantor request, `verify_unavailable` when that could not be checked (safe to retry).
+ */
+export const STEP3_LOCK_MESSAGES = {
+  guarantor_request: "Esta solicitud se tramita con avales: el desembolso no se realiza en este paso.",
+  verify_unavailable: SUBMIT_LOCK_MESSAGES.verify_unavailable,
+} as const
 
 export type SubmitResult =
   | {
@@ -114,7 +145,7 @@ export type SubmitResult =
     }
   | { ok: false; code: SubmitErrorCode; fieldErrors?: FieldErrors }
 
-/** Fields shown on every /aval/<token> screen except `invalid`. Never data from the other guarantors. */
+/** Fields shown on every /telopresto/aval/<token> screen except `invalid`. Never data from the other guarantors. */
 export interface GuarantorViewBase {
   /**
    * Full name of the applicant, trimmed, so the guarantor knows exactly who is asking for support.
@@ -130,7 +161,7 @@ export interface GuarantorViewBase {
 }
 
 /**
- * What /aval/<token> renders (contract §4), discriminated by `screen`:
+ * What /telopresto/aval/<token> renders (contract §4), discriminated by `screen`:
  * - `form`: guarantor `pending`, `invited` or `identity_mismatch`, and the request still `pending_guarantors` and not past `expiresAt`.
  * - `answered`: the guarantor already authorized or rejected.
  * - `closed`: the request was resolved (quorum, rejected, released…) or the guarantor was closed.

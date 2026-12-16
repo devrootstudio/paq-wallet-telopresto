@@ -5,10 +5,10 @@ import { useWizardStore } from "@/lib/store"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { ChevronDown } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { cn } from "@/lib/utils"
 import { handleStep1Submit } from "@/lib/step-handlers"
-import { EMPRESAS_GT, EMPRESA_OTRA, SECTORES, cambioDeEmpresa, normalizarTexto, validarEmpresaOtra } from "@/lib/empresas"
+import { EMPRESAS_GT, SECTORES, cambioDeEmpresa, empresaOtraDeRuta, normalizarTexto, validarEmpresaOtra } from "@/lib/empresas"
 
 // Helper component for tooltips
 export const ErrorTooltip = ({ message }: { message: string }) => {
@@ -22,9 +22,19 @@ export const ErrorTooltip = ({ message }: { message: string }) => {
 }
 
 export default function Step1Form() {
-  const { formData, updateFormData, isLoading, setLoading, setErrorStep, nextStepAsync, goToStepAsync } = useWizardStore()
+  const { formData, updateFormData, isLoading, setLoading, setErrorStep, nextStepAsync, goToStepAsync, ruta } =
+    useWizardStore()
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [touched, setTouched] = useState<Record<string, boolean>>({})
+  // /telopresto: the company is always typed (general public). /adelanto: only the listed companies.
+  const otra = empresaOtraDeRuta(ruta, formData.empresaOtra)
+  const conLista = ruta !== "telopresto"
+
+  // Keeps the store in line with the product, so Step 1, Step 3b and the records all see the same.
+  useEffect(() => {
+    if (formData.empresaOtra === otra) return
+    updateFormData(otra ? { empresaOtra: true } : cambioDeEmpresa(""))
+  }, [formData.empresaOtra, otra, updateFormData])
 
   const validateField = (name: string, value: string) => {
     let error = ""
@@ -101,19 +111,19 @@ export default function Step1Form() {
         break
       }
       case "empresa": {
-        if (formData.empresaOtra) {
-          error = validarEmpresaOtra({ ...formData, empresa: value }).empresa ?? ""
+        if (otra) {
+          error = validarEmpresaOtra({ ...formData, empresaOtra: true, empresa: value }).empresa ?? ""
         } else if (!value) {
           error = "Selecciona tu empresa"
         }
         break
       }
       case "empresaTelefono": {
-        error = validarEmpresaOtra({ ...formData, empresaTelefono: value }).empresaTelefono ?? ""
+        error = validarEmpresaOtra({ ...formData, empresaOtra: otra, empresaTelefono: value }).empresaTelefono ?? ""
         break
       }
       case "empresaDireccion": {
-        error = validarEmpresaOtra({ ...formData, empresaDireccion: value }).empresaDireccion ?? ""
+        error = validarEmpresaOtra({ ...formData, empresaOtra: otra, empresaDireccion: value }).empresaDireccion ?? ""
         break
       }
       case "edad": {
@@ -172,7 +182,7 @@ export default function Step1Form() {
       { name: "salary", value: formData.salary },
       { name: "paymentFrequency", value: formData.paymentFrequency },
       { name: "empresa", value: formData.empresa },
-      ...(formData.empresaOtra
+      ...(otra
         ? [
             { name: "empresaTelefono", value: formData.empresaTelefono },
             { name: "empresaDireccion", value: formData.empresaDireccion },
@@ -212,7 +222,7 @@ export default function Step1Form() {
         salary: formData.salary,
         paymentFrequency: formData.paymentFrequency,
         empresa: formData.empresa,
-        empresaOtra: formData.empresaOtra,
+        empresaOtra: otra,
         empresaTelefono: formData.empresaTelefono,
         empresaDireccion: formData.empresaDireccion,
         edad: formData.edad,
@@ -226,6 +236,7 @@ export default function Step1Form() {
         updateFormData,
         goToStepAsync,
         formData,
+        ruta,
       },
     )
   }
@@ -347,10 +358,10 @@ export default function Step1Form() {
       hasError && "border-red-500 focus-visible:ring-red-500",
     )
 
-  // Gate: all other fields stay disabled until an empresa is selected (or "Otra")
-  const empresaSelected = Boolean(formData.empresa) || formData.empresaOtra
+  // Gate (/adelanto): all other fields stay disabled until a company is picked from the list
+  const empresaSelected = Boolean(formData.empresa) || otra
 
-  // Picking a company from the list or "Otra" (then the name is typed below and goes to the contract)
+  // Picking a company from the list (/adelanto)
   const handleEmpresaSelect = (value: string) => {
     updateFormData(cambioDeEmpresa(value))
     setErrors((prev) => {
@@ -374,38 +385,40 @@ export default function Step1Form() {
 
       <form onSubmit={handleSubmit} className="space-y-3">
 
-        {/* Empresa — primer campo */}
-        <div className="relative space-y-1">
-          <label className="text-white text-xs font-medium ml-1">Empresa</label>
-          <div className="relative">
-            <select
-              // With "Otra" the empresa error belongs to the typed name below, not to the select.
-              className={selectClass(!!errors.empresa && !formData.empresaOtra)}
-              value={formData.empresaOtra ? EMPRESA_OTRA.value : formData.empresa}
-              onChange={(e) => handleEmpresaSelect(e.target.value)}
-            >
-              <option value="" disabled hidden>Selecciona tu empresa</option>
-              {SECTORES.map((sector) => (
-                <optgroup key={sector} label={sector}>
-                  {EMPRESAS_GT.filter((e) => e.sector === sector).map((empresa) => (
-                    <option key={empresa.value} value={empresa.label}>{empresa.label}</option>
-                  ))}
-                </optgroup>
-              ))}
-              <option value={EMPRESA_OTRA.value}>{EMPRESA_OTRA.label}</option>
-            </select>
-            <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500 pointer-events-none" />
-            {errors.empresa && !formData.empresaOtra && <ErrorTooltip message={errors.empresa} />}
+        {/* Empresa — primer campo. /adelanto: list only. /telopresto: typed below, no list. */}
+        {conLista ? (
+          <div className="relative space-y-1">
+            <label className="text-white text-xs font-medium ml-1">Empresa</label>
+            <div className="relative">
+              <select
+                className={selectClass(!!errors.empresa)}
+                value={formData.empresa}
+                onChange={(e) => handleEmpresaSelect(e.target.value)}
+              >
+                <option value="" disabled hidden>Selecciona tu empresa</option>
+                {SECTORES.map((sector) => (
+                  <optgroup key={sector} label={sector}>
+                    {EMPRESAS_GT.filter((e) => e.sector === sector).map((empresa) => (
+                      <option key={empresa.value} value={empresa.label}>{empresa.label}</option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+              <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500 pointer-events-none" />
+              {errors.empresa && <ErrorTooltip message={errors.empresa} />}
+            </div>
+            {!empresaSelected && (
+              <p className="text-paq-yellow text-xs ml-1 mt-1">
+                Selecciona tu empresa para habilitar el resto del formulario.
+              </p>
+            )}
           </div>
-          {!empresaSelected && (
-            <p className="text-paq-yellow text-xs ml-1 mt-1">
-              Selecciona tu empresa para habilitar el resto del formulario.
-            </p>
-          )}
-        </div>
+        ) : (
+          <p className="text-white text-sm font-semibold ml-1">Datos de la empresa donde trabajas</p>
+        )}
 
-        {/* "Otra": the company is not in the list */}
-        {formData.empresaOtra && (
+        {/* Company typed by hand (/telopresto) */}
+        {otra && (
           <div className="space-y-3 rounded-lg border border-white/20 p-3">
             <div className="relative space-y-1">
               <label htmlFor="empresa-otra-nombre" className="text-white text-xs font-medium ml-1">

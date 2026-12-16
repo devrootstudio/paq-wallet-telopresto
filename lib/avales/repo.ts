@@ -172,7 +172,7 @@ export function firstName(fullName: string | undefined): string {
 }
 
 /**
- * Which screen /aval/<token> shows (contract §4). Pure, for tests and for later tasks.
+ * Which screen /telopresto/aval/<token> shows (contract §4). Pure, for tests and for later tasks.
  * Order: answered > expired > closed > form. Fails closed: missing or unknown data never shows the form.
  */
 export function resolveView(
@@ -364,12 +364,25 @@ export function createAvalesRepo(deps: AvalesRepoDeps) {
     }
   }
 
+  /**
+   * Whether a guarantor request exists for this authorization, in any status (one call, one record,
+   * only the authorization field read). Used by Step 3 to never disburse a guarantor request.
+   */
+  async function hasRequest(authorization: string): Promise<boolean> {
+    const found = await airtable.list<RequestFields>(TABLES.requests, {
+      filterByFormula: `{authorization} = ${formulaString(authorization)}`,
+      maxRecords: 1,
+      fields: ["authorization"],
+    })
+    return found.length > 0
+  }
+
   function isOpen(request: AirtableRecord<RequestFields>): boolean {
     const deadline = Date.parse(request.fields["expires-at"] ?? "")
     return request.fields.status === "pending_guarantors" && now().getTime() < deadline
   }
 
-  /** Resolves /aval/<token>. Unknown or malformed tokens give `invalid` without touching storage. */
+  /** Resolves /telopresto/aval/<token>. Unknown or malformed tokens give `invalid` without touching storage. */
   async function view(token: string): Promise<GuarantorView> {
     const found = await findByToken(token)
     if (!found) return { screen: "invalid" }
@@ -413,7 +426,7 @@ export function createAvalesRepo(deps: AvalesRepoDeps) {
     return token
   }
 
-  return { submit, view, findByToken, findGuarantorByToken, issueGuarantorToken, guarantorsOf, isOpen }
+  return { submit, view, findByToken, findGuarantorByToken, issueGuarantorToken, guarantorsOf, isOpen, hasRequest }
 }
 
 export type AvalesRepo = ReturnType<typeof createAvalesRepo>

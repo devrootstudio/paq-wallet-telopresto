@@ -1,19 +1,39 @@
-# E2E de la ruta con avales (sin WhatsApp)
+# E2E de los dos productos y de la ruta con avales (sin WhatsApp)
+
+El proyecto tiene un producto por URL:
+
+- `/adelanto`: el flujo de siempre (Pasos 0 → 3, el desembolso es en el Paso 3).
+- `/telopresto`: el flujo con avales (Pasos 0 → 2 → 3b → "en revisión").
+- `/telopresto/aval/<token>`: la página que abre cada aval desde su link. `/aval/<token>` ya no existe (404).
+- `/` redirige a `/adelanto` con la misma query (`/?utm_source=x` → `/adelanto?utm_source=x`).
+
+## Rutas (`rutas.e2e.ts`)
+
+No escriben en el almacenamiento.
+
+1. `/` redirige a `/adelanto` conservando la query.
+2. `/adelanto` y `/telopresto` abren el Paso 0.
+3. Paso 3 (con `?devStep=3`): `/adelanto` ofrece "Solicítalo ahora" y `/telopresto` "Solicitar aval", que abre el Paso 3b.
+4. `/aval/<token>` da 404.
+
+## Avales (`avales.e2e.ts`)
 
 Recorren el flujo contra un `next dev` con el bypass de pruebas y almacenamiento real:
 
-Paso 3b → rutina (invita; los links salen en su respuesta) → los avales responden en `/aval/<token>` → rutina (rechazo o vencimiento).
+Paso 3b → rutina (invita; los links salen en su respuesta) → los avales responden en `/telopresto/aval/<token>` → rutina (rechazo o vencimiento).
 
 Aceptar un aval consulta **RENAP de verdad**: el DPI y el nombre completo tienen que coincidir con el registro, y ya no hay validación simulada, ni siquiera con el bypass. Por eso los casos de aceptación son una **prueba manual** (abajo). Los casos automáticos nunca aceptan y nunca consultan RENAP.
 
-## Casos automáticos (`avales.e2e.ts`)
+El Paso 3b se llena en `/dev/avales/solicitud`, que monta el mismo componente que `/telopresto` con un solicitante ficticio (así no hace falta pasar por los Pasos 0–2). Cada caso comprueba además que los links que emite la rutina son `/telopresto/aval/<token>`.
+
+### Casos automáticos
 
 1. **2 rechazos**: la solicitud queda `rejected` y el tercer link, cerrado.
 2. **Vencida**: el link muestra "venció" y la rutina pasa la solicitud a `expired`.
 3. **Link cerrado**: el tercer aval tiene el formulario abierto mientras la solicitud se rechaza; cuando responde, ve la pantalla de cerrado.
 4. **Doble rechazo simultáneo del mismo aval** (dos pestañas): queda registrada una sola respuesta; la otra pestaña ve "estamos registrando otra respuesta" o "cerrado".
 
-## Prueba manual de aceptación
+### Prueba manual de aceptación
 
 Necesita personas reales que acepten ser aval de prueba, con su DPI y su nombre completo **exactos** (tal como están en RENAP). Las tildes y las mayúsculas no importan, pero no puede faltar ni sobrar ningún nombre ni apellido. Nunca uses datos de alguien sin su permiso, ni los escribas en archivos, issues o logs.
 

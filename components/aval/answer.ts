@@ -5,7 +5,7 @@ import type { AnswerResult, FieldErrors, GuarantorAnswer, GuarantorAnswerInput }
 import { withoutCountryCode } from "./format"
 
 /**
- * Answer logic of /aval/<token>, kept out of the client component so server code (the dev preview)
+ * Answer logic of /telopresto/aval/<token>, kept out of the client component so server code (the dev preview)
  * and tests can import its values.
  */
 

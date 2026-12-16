@@ -1,5 +1,5 @@
 /**
- * Declaration the guarantor accepts on /aval/<token> before "Avalar". Shared by client and server:
+ * Declaration the guarantor accepts on /telopresto/aval/<token> before "Avalar". Shared by client and server:
  * the client shows it and sends it back as `acceptedText`; the server checks it is exactly this text
  * and stores `DECLARATION_SHA256` (and the version) as evidence.
  *

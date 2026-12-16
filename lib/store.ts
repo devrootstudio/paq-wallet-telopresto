@@ -74,14 +74,24 @@ export interface WizardState {
   formData: FormData
   errorMessage: string | null
   errorFromStep: Step | null
-  /** Which Step 3 flow applies (TELOPRESTO_RUTA). `null` until the server answers. */
+  /**
+   * Product of the page the applicant entered through: `/adelanto` (Step 3 disburses) or
+   * `/telopresto` (Step 3 opens Paso 3b). Set by the Wizard from its `ruta` prop on mount; `null`
+   * only until then. `reset` keeps it: the product belongs to the page, not to the attempt.
+   */
   ruta: Ruta | null
   avalStage: AvalStage
   guarantorRequest: GuarantorRequestSummary | null
-  /** `null` asks the server again (Step 3 reloads the route). */
-  setRuta: (ruta: Ruta | null) => void
+  /**
+   * Message shown on the current step after a failure the applicant can retry there (e.g. Step 3
+   * when the server could not check the request yet). Kept in the store because the step unmounts
+   * while the global loader is on.
+   */
+  stepNotice: string | null
+  setRuta: (ruta: Ruta) => void
   setAvalStage: (stage: AvalStage) => void
   setGuarantorRequest: (summary: GuarantorRequestSummary | null) => void
+  setStepNotice: (message: string | null) => void
   setStep: (step: Step) => void
   setLoading: (loading: boolean) => void
   setErrorStep: (errorType?: ErrorType, errorMessage?: string) => void
@@ -101,6 +111,7 @@ export const useWizardStore = create<WizardState>((set) => ({
   ruta: null,
   avalStage: null,
   guarantorRequest: null,
+  stepNotice: null,
   formData: {
     identification: "",
     fullName: "",
@@ -137,6 +148,7 @@ export const useWizardStore = create<WizardState>((set) => ({
   setRuta: (ruta) => set({ ruta }),
   setAvalStage: (avalStage) => set({ avalStage }),
   setGuarantorRequest: (guarantorRequest) => set({ guarantorRequest }),
+  setStepNotice: (stepNotice) => set({ stepNotice }),
   setStep: (step) => set({ step }),
   setLoading: (loading) => set({ isLoading: loading }),
   setErrorStep: (errorType, errorMessage) =>
@@ -267,15 +279,16 @@ export const useWizardStore = create<WizardState>((set) => ({
       }
       return { formData: updatedData }
     }),
+  // Keeps `ruta`: the wizard starts over inside the same product (the page did not change).
   reset: () =>
     set({
       step: 0,
       isLoading: false,
       errorMessage: null,
       errorFromStep: null,
-      ruta: null,
       avalStage: null,
       guarantorRequest: null,
+      stepNotice: null,
       formData: {
         identification: "",
         fullName: "",

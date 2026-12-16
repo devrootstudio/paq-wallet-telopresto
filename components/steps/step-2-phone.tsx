@@ -9,7 +9,7 @@ import { ErrorTooltip } from "./step-1-form"
 import { handleStep2Submit, handleResendToken } from "@/lib/step-handlers"
 
 export default function Step2Phone() {
-  const { formData, updateFormData, setLoading, setErrorStep, isLoading, nextStepAsync } = useWizardStore()
+  const { formData, updateFormData, setLoading, setErrorStep, isLoading, nextStepAsync, ruta } = useWizardStore()
   const [otp, setOtp] = useState("")
   const [otpError, setOtpError] = useState<string | null>(null)
   const [isTouched, setIsTouched] = useState(false)
@@ -91,6 +91,7 @@ export default function Step2Phone() {
         setLoading,
         setErrorStep,
         formData,
+        ruta,
       },
     )
   }

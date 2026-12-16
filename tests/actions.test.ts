@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
+import { describe, it, expect, vi, beforeEach } from "vitest"
 import { cookieJar } from "./setup"
 
 // Paq SOAP services, the applications record (Airtable) and PDFMonkey are external: mock them at
@@ -14,9 +14,13 @@ vi.mock("@/lib/soap-client", () => ({
 }))
 vi.mock("@/lib/applications", () => ({ recordApplication: vi.fn(async () => undefined) }))
 vi.mock("@/lib/pagare", () => ({ generarPagare: vi.fn(async () => "https://pdf.example/pagare.pdf") }))
+// The Step 3 guarantor lock reads Airtable: pinned here at its boundary (tested in avales-disbursement-lock).
+vi.mock("@/lib/avales/disbursement-lock", () => ({ checkStep3Disbursement: vi.fn(async () => ({ allowed: true })) }))
 
 import * as soap from "@/lib/soap-client"
 import { recordApplication } from "@/lib/applications"
+import { checkStep3Disbursement } from "@/lib/avales/disbursement-lock"
+import { STEP3_LOCK_MESSAGES, SUBMIT_LOCK_MESSAGES } from "@/lib/avales/types"
 import { generarPagare } from "@/lib/pagare"
 import { clearMemoryReleaseStore } from "@/lib/release"
 import {
@@ -142,7 +146,7 @@ describe("step 1 · form (Registra/Edita_Cliente + Envia_Token_TyC)", () => {
       "2456789010101", "Cliente de Prueba", PHONE, "cliente@example.com", "1234567", 5000, "mensual",
     )
     expect(soap.editClient).not.toHaveBeenCalled()
-    expect(recordApplication).toHaveBeenCalledWith("auth-123", { step: "paso1", data: expect.anything(), client: expect.objectContaining({ returnCode: 0 }) }, { test: false })
+    expect(recordApplication).toHaveBeenCalledWith("auth-123", { step: "paso1", data: expect.anything(), client: expect.objectContaining({ returnCode: 0 }) }, { test: false, route: "adelanto" })
     expect(m(recordApplication).mock.calls.map((c) => c[1].step)).toEqual(["paso1", "otp-enviado"])
     expect(soap.sendTokenTyc).toHaveBeenCalledWith(PHONE)
     expect(r).toEqual({ success: true })
@@ -171,7 +175,7 @@ describe("step 1 · form (Registra/Edita_Cliente + Envia_Token_TyC)", () => {
     m(soap.registerClient).mockResolvedValue({ returnCode: 9, message: "DPI inválido" })
     const r = await submitStep1Form({ ...step1Data, nextAction: "create" })
     expect(r).toEqual({ success: false, error: "DPI inválido", errorType: "general" })
-    expect(recordApplication).toHaveBeenCalledWith("auth-123", { step: "paso1", data: expect.anything(), client: null, error: { message: "DPI inválido", code: 9 } }, { test: false })
+    expect(recordApplication).toHaveBeenCalledWith("auth-123", { step: "paso1", data: expect.anything(), client: null, error: { message: "DPI inválido", code: 9 } }, { test: false, route: "adelanto" })
     expect(soap.sendTokenTyc).not.toHaveBeenCalled()
   })
 
@@ -260,9 +264,8 @@ describe("step 2 · SMS token (Valida_Token_TyC + valida_cupo)", () => {
 })
 
 describe("step 3 · disbursement (Ejecuta_Desembolso + pagaré)", () => {
-  // The convenio flow is the `normal` route; `aval` (the default) never disburses in Step 3.
-  beforeEach(() => vi.stubEnv("TELOPRESTO_RUTA", "normal"))
-  afterEach(() => vi.unstubAllEnvs())
+  // By default the authorization has no guarantor request (the lock allows it).
+  beforeEach(() => m(checkStep3Disbursement).mockResolvedValue({ allowed: true }))
 
   it("rejects incomplete data without disbursing", async () => {
     const r = await submitStep3Form({ ...step3Data, idSolicitud: "" })
@@ -315,15 +318,72 @@ describe("step 3 · disbursement (Ejecuta_Desembolso + pagaré)", () => {
     expect(soap.executeDisbursement).toHaveBeenCalledTimes(2)
   })
 
-  it("aval route (explicit or by default): rejects without disbursing or generating a pagaré", async () => {
+  it("the lock runs after the security token and the input validation", async () => {
+    await submitStep3Form({ ...step3Data, idSolicitud: "" })
+    cookieJar.set("app-security-token", "forged.signature")
+    expect(await submitStep3Form(step3Data)).toMatchObject({ success: false, error: "Unauthorized request" })
+    expect(checkStep3Disbursement).not.toHaveBeenCalled()
+  })
+
+  it("checks the guarantor lock for this authorization before disbursing", async () => {
     m(soap.executeDisbursement).mockResolvedValue({ returnCode: 0 })
-    for (const ruta of ["aval", undefined]) {
-      vi.stubEnv("TELOPRESTO_RUTA", ruta)
-      const r = await submitStep3Form(step3Data)
-      expect(r).toMatchObject({ success: false, errorType: "disbursement" })
+    await submitStep3Form(step3Data)
+    expect(checkStep3Disbursement).toHaveBeenCalledWith("auth-123")
+    expect(m(checkStep3Disbursement).mock.invocationCallOrder[0]).toBeLessThan(m(soap.executeDisbursement).mock.invocationCallOrder[0])
+  })
+
+  it("an authorization with a guarantor request: disbursement error, no disbursement, no pagaré, nothing recorded", async () => {
+    m(checkStep3Disbursement).mockResolvedValue({ allowed: false, reason: "guarantor_request" })
+    m(soap.executeDisbursement).mockResolvedValue({ returnCode: 0 })
+    for (const ruta of ["adelanto", "telopresto", undefined] as const) {
+      const r = await submitStep3Form({ ...step3Data, ruta })
+      expect(r).toEqual({
+        success: false,
+        error: "Esta solicitud se tramita con avales: el desembolso no se realiza en este paso.",
+        errorType: "disbursement",
+      })
     }
     expect(soap.executeDisbursement).not.toHaveBeenCalled()
     expect(generarPagare).not.toHaveBeenCalled()
+    expect(recordApplication).not.toHaveBeenCalled()
+  })
+
+  it("the lock could not be checked (Airtable down): fail-closed, no disbursement", async () => {
+    m(checkStep3Disbursement).mockResolvedValue({ allowed: false, reason: "unverified" })
+    m(soap.executeDisbursement).mockResolvedValue({ returnCode: 0 })
+    const r = await submitStep3Form(step3Data)
+    expect(r).toEqual({
+      success: false,
+      error: "No pudimos verificar tu solicitud en este momento. Intenta de nuevo en unos minutos.",
+      errorType: "disbursement",
+    })
+    expect(soap.executeDisbursement).not.toHaveBeenCalled()
+    expect(generarPagare).not.toHaveBeenCalled()
+  })
+
+  it("the refusal texts come from the shared constants the client recognizes", async () => {
+    expect(STEP3_LOCK_MESSAGES.verify_unavailable).toBe(SUBMIT_LOCK_MESSAGES.verify_unavailable)
+    m(checkStep3Disbursement).mockResolvedValue({ allowed: false, reason: "unverified" })
+    expect((await submitStep3Form(step3Data)).error).toBe(STEP3_LOCK_MESSAGES.verify_unavailable)
+    m(checkStep3Disbursement).mockResolvedValue({ allowed: false, reason: "guarantor_request" })
+    expect((await submitStep3Form(step3Data)).error).toBe(STEP3_LOCK_MESSAGES.guarantor_request)
+  })
+
+  it("/telopresto never disburses in Step 3, even without a guarantor request: refused before the lock, nothing recorded", async () => {
+    m(soap.executeDisbursement).mockResolvedValue({ returnCode: 0 })
+    const r = await submitStep3Form({ ...step3Data, ruta: "telopresto" })
+    expect(r).toEqual({ success: false, error: STEP3_LOCK_MESSAGES.guarantor_request, errorType: "disbursement" })
+    expect(checkStep3Disbursement).not.toHaveBeenCalled()
+    expect(soap.executeDisbursement).not.toHaveBeenCalled()
+    expect(generarPagare).not.toHaveBeenCalled()
+    expect(recordApplication).not.toHaveBeenCalled()
+  })
+
+  it("/adelanto (explicit) without a guarantor request disburses and records route adelanto", async () => {
+    m(soap.executeDisbursement).mockResolvedValue({ returnCode: 0 })
+    const r = await submitStep3Form({ ...step3Data, ruta: "adelanto" })
+    expect(r).toEqual({ success: true, hasCommissionIssue: false, pagareUrl: "https://pdf.example/pagare.pdf" })
+    expect(recordApplication).toHaveBeenCalledWith("auth-123", expect.objectContaining({ step: "desembolsado" }), { test: false, route: "adelanto" })
   })
 
   it("a pagaré that could not be generated leaves pagareUrl empty but the disbursement stands", async () => {
@@ -331,5 +391,29 @@ describe("step 3 · disbursement (Ejecuta_Desembolso + pagaré)", () => {
     m(generarPagare).mockResolvedValueOnce(null)
     const r = await submitStep3Form(step3Data)
     expect(r).toEqual({ success: true, hasCommissionIssue: false, pagareUrl: "" })
+  })
+})
+
+describe("route: Steps 1–3 record the product the applicant entered through", () => {
+  const routes = () => m(recordApplication).mock.calls.map((c) => (c[2] as { route?: string }).route)
+
+  it("telopresto on every event of Steps 1 and 2 when the page passes it", async () => {
+    m(soap.sendTokenTyc).mockResolvedValue({ returnCode: 0 })
+    m(soap.validateTokenTyc).mockResolvedValue({ returnCode: 0 })
+    m(soap.validateCupo).mockResolvedValue({ returnCode: 0, cupoAutorizado: 2000, idSolicitud: "SOL-2", porcComision: 6.5 })
+    await submitStep1Form({ ...step1Data, nextAction: "continue", ruta: "telopresto" })
+    await submitStep2Form({ phone: PHONE, token: "123456", autorizacion: "auth-123", ruta: "telopresto" })
+    expect(m(recordApplication).mock.calls.map((c) => c[1].step)).toEqual(["paso1", "otp-enviado", "cupo-validado"])
+    expect(routes()).toEqual(["telopresto", "telopresto", "telopresto"])
+  })
+
+  it("adelanto when absent (existing callers) or not one of the two products", async () => {
+    m(soap.sendTokenTyc).mockResolvedValue({ returnCode: 0 })
+    await submitStep1Form({ ...step1Data, nextAction: "continue" })
+    await submitStep1Form({ ...step1Data, nextAction: "continue", ruta: "aval" as never })
+    m(soap.validateTokenTyc).mockResolvedValue({ returnCode: 1, message: "Token inválido" })
+    await submitStep2Form({ phone: PHONE, token: "123456", autorizacion: "auth-123", ruta: "normal" as never })
+    expect(routes().length).toBeGreaterThan(0)
+    expect(new Set(routes())).toEqual(new Set(["adelanto"]))
   })
 })

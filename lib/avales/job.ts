@@ -62,7 +62,7 @@ export type DisburseOutcome = { success: true; returnCode: string; message: stri
 export interface JobDeps {
   airtable: AirtableClient
   whatsapp: WhatsAppSender
-  /** Origin used to build guarantor links, e.g. https://example.com (no trailing slash). */
+  /** Origin used to build guarantor links (`<baseUrl>/telopresto/aval/<token>`), e.g. https://example.com (no trailing slash). */
   baseUrl: string
   /** Test bypass outside production: simulated cupo/disbursement, links in the report. */
   simulation: boolean
@@ -262,7 +262,7 @@ export async function runGuarantorJob(deps: JobDeps): Promise<JobReport> {
       const g = await airtable.get<GuarantorFields>(TABLES.guarantors, listed.id)
       if (g?.fields.status !== "pending") continue
       const token = await repo.issueGuarantorToken(g.id)
-      const url = `${deps.baseUrl}/aval/${token}`
+      const url = `${deps.baseUrl}/telopresto/aval/${token}`
       const sent = await whatsapp({
         template: "guarantor_invitation",
         to: g.fields.phone ?? "",
@@ -398,12 +398,12 @@ export async function runGuarantorJob(deps: JobDeps): Promise<JobReport> {
     if (!(await ownsClaim())) return skipped
 
     // The release outcome also goes to the applications record of this authorization (same test
-    // mark as the request). Best effort: it never affects the run, the claim or the release.
+    // mark as the request, route `telopresto`). Best effort: it never affects the run, the claim or the release.
     const r = current.fields
     const amounts = { requestedAmount: r["requested-amount"], commission: r.commission }
     const noteApplication = async (patch: ApplicationPatch) => {
       try {
-        const written = await applications(r.authorization, patch, { test: isTestRequest(r) })
+        const written = await applications(r.authorization, patch, { test: isTestRequest(r), route: "telopresto" })
         if (!written) fail("application", id, new Error(`${patch.step} not recorded in applications`))
       } catch (error) {
         fail("application", id, error)

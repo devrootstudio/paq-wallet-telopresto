@@ -212,7 +212,7 @@ export const guarantorRequestSchema = withCrossChecks(guarantorRequestBase, (raw
 
 export type ParsedGuarantorRequest = z.output<typeof guarantorRequestSchema>
 
-/** What the guarantor confirms on /aval/<token> before accepting. */
+/** What the guarantor confirms on /telopresto/aval/<token> before accepting. */
 export const guarantorAnswerSchema = z.object({
   fullName: fullNameSchema,
   identification: dpiSchema,

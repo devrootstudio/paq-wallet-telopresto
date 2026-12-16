@@ -4,6 +4,7 @@ import { headers } from "next/headers"
 import { validateSecurityToken } from "@/lib/security-token"
 import { airtableFromEnv, AirtableError } from "@/lib/airtable"
 import { answerGuarantorWith, type AnswerMeta } from "@/lib/avales/answer"
+import { checkGuarantorSubmit } from "@/lib/avales/disbursement-lock"
 import { renapFromEnv } from "@/lib/avales/renap"
 import { createAvalesRepo } from "@/lib/avales/repo"
 import { isSimulation } from "@/lib/avales/runtime"
@@ -15,18 +16,13 @@ import type {
   GuarantorAnswerInput,
   GuarantorRequestInput,
   GuarantorView,
-  Ruta,
   SubmitResult,
 } from "@/lib/avales/types"
 
 /**
- * Server actions for the guarantor route (contract docs/contracts/avales.md §5).
+ * Server actions for the guarantor route, `/telopresto` (contract docs/contracts/avales.md §5).
  * Never log DPI, full phones, tokens or storage response bodies from here.
  */
-
-function readRuta(): Ruta {
-  return process.env.TELOPRESTO_RUTA === "normal" ? "normal" : "aval"
-}
 
 function repoFromEnv() {
   const airtable = airtableFromEnv()
@@ -42,21 +38,18 @@ function describe(error: unknown): string {
   return error instanceof Error ? error.name : "unknown"
 }
 
-/** Which Step 3 to show: `TELOPRESTO_RUTA`, `aval` unless it is exactly `normal`. */
-export async function getRutaAction(): Promise<Ruta> {
-  return readRuta()
-}
-
 /** Submits in flight on this server instance, by authorization: a double click shares one call. */
 const inFlight = new Map<string, Promise<SubmitResult>>()
 
 /**
- * Paso 3b: validates again and stores the request with its three guarantors.
+ * Paso 3b (`/telopresto`): validates again and stores the request with its three guarantors.
  * Idempotent by `authorization`: a retry returns the existing request with `reused: true`.
+ * Once stored, Step 3 never disburses that authorization; and an authorization Step 3 already
+ * disbursed is refused with `already_disbursed` (`verify_unavailable` when that cannot be checked).
+ * See lib/avales/disbursement-lock.ts.
  */
 export async function submitGuarantorRequest(input: GuarantorRequestInput): Promise<SubmitResult> {
   if (!(await validateSecurityToken())) return { ok: false, code: "unauthorized" }
-  if (readRuta() !== "aval") return { ok: false, code: "route_disabled" }
 
   const parsed = guarantorRequestSchema.safeParse(input)
   if (!parsed.success) return { ok: false, code: "validation", fieldErrors: toFieldErrors(parsed.error) }
@@ -71,6 +64,10 @@ export async function submitGuarantorRequest(input: GuarantorRequestInput): Prom
   const run = (async (): Promise<SubmitResult> => {
     const repo = repoFromEnv()
     if (!repo) return { ok: false, code: "unavailable" }
+    // An authorization Step 3 already disbursed never gets a guarantor request (the job would
+    // release it again). Fail-closed: if that cannot be checked, nothing is created.
+    const lock = await checkGuarantorSubmit(key)
+    if (!lock.allowed) return { ok: false, code: lock.reason === "already_disbursed" ? "already_disbursed" : "verify_unavailable" }
     try {
       // In simulation the request is marked as test data, so only a simulation job ever processes it.
       const outcome = await repo.submit(parsed.data, { test: isSimulation() })
@@ -89,7 +86,7 @@ export async function submitGuarantorRequest(input: GuarantorRequestInput): Prom
 }
 
 /**
- * /aval/<token>: which screen to render (contract §4).
+ * /telopresto/aval/<token>: which screen to render (contract §4).
  * Throws (without details) when storage is unavailable, so the route's error boundary handles it.
  */
 export async function getGuarantorView(token: string): Promise<GuarantorView> {
@@ -117,7 +114,7 @@ async function requestMeta(): Promise<AnswerMeta> {
 }
 
 /**
- * /aval/<token>: the guarantor accepts or rejects (contract §5, §6). The link token is the credential.
+ * /telopresto/aval/<token>: the guarantor accepts or rejects (contract §5, §6). The link token is the credential.
  * RENAP is always the real GTS API (RENAP_TOKEN), also with the test bypass; without the token,
  * `accept` answers `unavailable`.
  */

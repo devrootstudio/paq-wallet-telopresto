@@ -1,4 +1,4 @@
-/** Display helpers for /aval/<token>. Pure: safe on the server and in tests. */
+/** Display helpers for /telopresto/aval/<token>. Pure: safe on the server and in tests. */
 
 /** 3500 → "Q3500.00" (same style as the wizard). */
 export const formatAmount = (amount: number) => `Q${(Number.isFinite(amount) ? amount : 0).toFixed(2)}`
