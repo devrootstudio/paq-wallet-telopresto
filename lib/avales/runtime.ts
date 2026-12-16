@@ -4,7 +4,7 @@
  * Simulation reuses the existing test bypass (`ENABLE_TEST_BYPASS`, "do not use in production"),
  * the same flag app/actions.ts reads, and additionally requires NODE_ENV `development` or `test`.
  * With simulation on: valida_cupo and the disbursement return the same fake values the bypass uses
- * in Step 3 (TEST_APPROVED_AMOUNT, TEST_ID_SOLICITUD, code 0), WhatsApp is simulated (see
+ * in Step 3 (TEST_APPROVED_AMOUNT, TEST_ID_SOLICITUD, code 0), WhatsApp is simulated unless WHATSAPP_LIVE_IN_SIMULATION=1 (see
  * whatsapp.ts) and the job response includes the guarantor links. RENAP is never simulated: it is
  * always the real API when RENAP_TOKEN is set (see renap.ts).
  */

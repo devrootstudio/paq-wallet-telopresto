@@ -13,16 +13,32 @@ beforeEach(() => {
   vi.stubEnv("JOBS_SECRET", "")
   vi.stubEnv("ENABLE_TEST_BYPASS", "")
   vi.stubEnv("APP_BASE_URL", "")
+  vi.stubEnv("WHATSAPP_TOKEN", "")
+  vi.stubEnv("WHATSAPP_PHONE_NUMBER_ID", "")
+  vi.stubEnv("WHATSAPP_LIVE_IN_SIMULATION", "")
   vi.spyOn(console, "info").mockImplementation(() => {})
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
 })
 
 const call = (auth?: string) =>
   POST(new Request("http://localhost:3020/api/jobs/guarantors", { method: "POST", headers: auth ? { Authorization: auth } : {} }))
+
+/**
+ * Runs that send WhatsApp wait CLAIM_SETTLE_MS (send claims, lib/avales/job.ts): fake setTimeout
+ * and step it 1 s at a time until every call has answered (the fake storage answers at once).
+ */
+async function settled<T>(...calls: Promise<T>[]): Promise<T[]> {
+  let done = false
+  const all = Promise.all(calls).finally(() => (done = true))
+  while (!done) await vi.advanceTimersByTimeAsync(1000)
+  return all
+}
+const withFakeTimers = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
 
 function seedPendingGuarantor(authorization = "TEST-AVALES-route") {
   const req = fake.seed("requests", { authorization, status: "pending_guarantors", "expires-at": "2999-01-01T00:00:00.000Z", phone: "55559999" })
@@ -57,7 +73,8 @@ describe("POST /api/jobs/guarantors", () => {
   it("in simulation accepts the development secret and returns the invitation links built from the request origin", async () => {
     vi.stubEnv("ENABLE_TEST_BYPASS", "true")
     seedPendingGuarantor()
-    const res = await call(`Bearer ${DEV_JOBS_SECRET}`)
+    withFakeTimers()
+    const [res] = await settled(call(`Bearer ${DEV_JOBS_SECRET}`))
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body).toMatchObject({ ok: true, simulation: true, invited: 1 })
@@ -68,11 +85,12 @@ describe("POST /api/jobs/guarantors", () => {
     vi.stubEnv("ENABLE_TEST_BYPASS", "true")
     vi.stubEnv("APP_BASE_URL", "https://app.example/")
     seedPendingGuarantor()
-    const body = await (await call(`Bearer ${DEV_JOBS_SECRET}`)).json()
+    withFakeTimers()
+    const body = await (await settled(call(`Bearer ${DEV_JOBS_SECRET}`)))[0].json()
     expect(body.links[0].url).toMatch(/^https:\/\/app\.example\/telopresto\/aval\//)
   })
 
-  it("in production with the bypass on: no development secret, no links, and no invitation while WhatsApp is not integrated", async () => {
+  it("in production with the bypass on: no development secret, no links, and no invitation while WhatsApp is not configured", async () => {
     vi.stubEnv("ENABLE_TEST_BYPASS", "true")
     vi.stubEnv("NODE_ENV", "production")
     seedPendingGuarantor("REAL-route-0001")
@@ -88,7 +106,8 @@ describe("POST /api/jobs/guarantors", () => {
   it("answers 409 while a run is in progress on this instance", async () => {
     vi.stubEnv("ENABLE_TEST_BYPASS", "true")
     seedPendingGuarantor()
-    const [a, b] = await Promise.all([call(`Bearer ${DEV_JOBS_SECRET}`), call(`Bearer ${DEV_JOBS_SECRET}`)])
+    withFakeTimers()
+    const [a, b] = await settled(call(`Bearer ${DEV_JOBS_SECRET}`), call(`Bearer ${DEV_JOBS_SECRET}`))
     expect([a.status, b.status].sort()).toEqual([200, 409])
   })
 

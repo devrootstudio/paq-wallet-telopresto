@@ -11,7 +11,7 @@ import { releaseRequest } from "@/lib/release"
 import { validateCupo } from "@/lib/soap-client"
 import { answerGuarantorWith } from "@/lib/avales/answer"
 import { DECLARATION_TEXT } from "@/lib/avales/declaration"
-import { defaultCupo, defaultDisburse, runGuarantorJob, type DisburseOutcome, type JobDeps } from "@/lib/avales/job"
+import { defaultCupo, defaultDisburse, runGuarantorJob, SEND_CLAIM_TTL_MS, type DisburseOutcome, type JobDeps } from "@/lib/avales/job"
 import { fakeRenap } from "./avales-fake-renap"
 import { createAvalesRepo, isTestRequest } from "@/lib/avales/repo"
 import { isSimulation, simulatedCupo } from "@/lib/avales/runtime"
@@ -75,6 +75,8 @@ async function world(mode: "test" | "real" = "test") {
     simulation: true,
     now: () => now,
     claimSettleMs: 15,
+    // Deterministic claim timing: the "claim too slow" rule never trips because the suite is busy.
+    clock: () => 0,
     disburse,
     applications,
     ...extra,
@@ -129,6 +131,9 @@ describe("step 1: invite", () => {
     for (const l of report.links!) expect(l.url).toMatch(new RegExp(`^${BASE}/telopresto/aval/[A-Za-z0-9_-]{43}$`))
     expect(await w.repo.view(w.tokenOf(report.links!, 1))).toMatchObject({ screen: "form", applicantName: "Solicitante Ficticio" })
     expect(w.sent.filter((m) => m.template === "guarantor_invitation").map((m) => m.to).sort()).toEqual(["55550001", "55550002", "55550003"])
+    // Only the token travels (the template's button holds the link prefix); no relationship.
+    const invitation = w.sent.find((m) => m.template === "guarantor_invitation" && m.to === "55550001")!
+    expect(invitation.variables).toEqual({ guarantorName: "Aval Uno", applicantName: "Solicitante Ficticio", amount: "1000", token: w.tokenOf(report.links!, 1) })
     // Nothing left to invite on the next run.
     expect((await w.run()).invited).toBe(0)
   })
@@ -155,6 +160,8 @@ describe("step 1: invite", () => {
     await w.run()
     const first = w.g(1).fields["dev-link"]
     await w.airtable.update("guarantors", [{ id: w.g(1).id, fields: { status: "pending" } }])
+    // The invited write cleared the send claim: a guarantor put back to pending is re-invited at once.
+    expect(w.g(1).fields["send-claim"]).toBe("")
     const { links } = await w.run()
     expect(w.g(1).fields["dev-link"]).toBe(links![0].url)
     expect(w.g(1).fields["dev-link"]).not.toBe(first)
@@ -175,12 +182,117 @@ describe("step 1: invite", () => {
   it("without a working WhatsApp no link is issued: guarantors stay pending with their hash", async () => {
     const w = await world("real")
     const hashes = [1, 2, 3].map((p) => w.g(p).fields["token-hash"])
-    const notReady = Object.assign(async () => ({ ok: false as const, reason: "whatsapp_not_integrated" }), { ready: false })
+    const notReady = Object.assign(async () => ({ ok: false as const, reason: "whatsapp_not_configured" }), { ready: false })
     vi.spyOn(console, "warn").mockImplementation(() => {})
     const report = await w.run({ simulation: false, whatsapp: notReady })
     expect(report.invited).toBe(0)
     expect([1, 2, 3].map((p) => w.g(p).fields.status)).toEqual(["pending", "pending", "pending"])
     expect([1, 2, 3].map((p) => w.g(p).fields["token-hash"])).toEqual(hashes)
+  })
+})
+
+describe("WhatsApp failures (sender configured)", () => {
+  it("a refused invitation leaves the guarantor pending, without invited-at, with the error in the report", async () => {
+    const w = await world("real")
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const refused = Object.assign(async () => ({ ok: false as const, reason: "meta_http_400_132000" }), { ready: true })
+    const report = await w.run({ simulation: false, whatsapp: refused })
+    expect(report.invited).toBe(0)
+    expect([1, 2, 3].map((p) => w.g(p).fields.status)).toEqual(["pending", "pending", "pending"])
+    expect(w.g(1).fields["invited-at"]).toBeUndefined()
+    expect(report.errors.filter((e) => e.step === "invite")).toHaveLength(3)
+    expect(report.errors[0].error).toContain("meta_http_400_132000")
+  })
+
+  it("after a timeout the run skips its other sends (the next run retries)", async () => {
+    const w = await world("real")
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const calls: string[] = []
+    const hung = Object.assign(
+      async (m: WhatsAppMessage) => {
+        calls.push(m.to)
+        return { ok: false as const, reason: "meta_timeout" }
+      },
+      { ready: true },
+    )
+    const report = await w.run({ simulation: false, whatsapp: hung })
+    expect(calls).toHaveLength(1)
+    expect(report.errors.filter((e) => e.step === "invite").map((e) => e.error)).toEqual([
+      expect.stringContaining("meta_timeout"),
+      expect.stringContaining("whatsapp_skipped_after_outage"),
+      expect.stringContaining("whatsapp_skipped_after_outage"),
+    ])
+    // The failed sends keep their claim until it is stale; then the next run retries them.
+    expect((await w.run({ simulation: false })).invited).toBe(0)
+    w.setNow(new Date(T0.getTime() + SEND_CLAIM_TTL_MS + 1000))
+    expect((await w.run({ simulation: false })).invited).toBe(3)
+  })
+})
+
+describe("send claims: overlapping runs never send the same message twice", () => {
+  it("two runs at once invite each guarantor once", async () => {
+    const w = await world()
+    const [a, b] = await Promise.all([w.run({ runId: "run-a" }), w.run({ runId: "run-b" })])
+    expect(a.invited + b.invited).toBe(3)
+    const invitations = w.sent.filter((m) => m.template === "guarantor_invitation").map((m) => m.to).sort()
+    expect(invitations).toEqual(["55550001", "55550002", "55550003"])
+    // Every guarantor got exactly the link its stored hash matches (the one that was sent).
+    for (const p of [1, 2, 3]) expect(w.g(p).fields.status).toBe("invited")
+  })
+
+  it("a fresh claim of another run is left alone; a stale one is taken over", async () => {
+    const w = await world()
+    await w.airtable.update("guarantors", [{ id: w.g(1).id, fields: { "send-claim": `other-run|${T0.toISOString()}` } }])
+    const first = await w.run()
+    expect(first.invited).toBe(2)
+    expect(w.g(1).fields.status).toBe("pending")
+    w.setNow(new Date(T0.getTime() + SEND_CLAIM_TTL_MS + 1000))
+    expect((await w.run()).invited).toBe(1)
+    expect(w.g(1).fields.status).toBe("invited")
+  })
+
+  it("a send claim confirmed too long after the read does not send this run", async () => {
+    const w = await world()
+    let t = 0
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const report = await w.run({ clock: () => (t += 100), claimSettleMs: 12 })
+    expect(report.invited).toBe(0)
+    expect(w.sent).toEqual([])
+    expect([1, 2, 3].map((p) => w.g(p).fields.status)).toEqual(["pending", "pending", "pending"])
+  })
+
+  it("without WhatsApp configured: no claims, no pause, notices reported as not sent", async () => {
+    const w = await world("real")
+    const { links } = await w.run({ simulation: false })
+    expect(links).toBeUndefined()
+    // Two rejections, answered straight in storage.
+    const rows = w.fake.rows("guarantors")
+    await w.airtable.update("guarantors", [rows[0], rows[2]].map((g) => ({ id: g.id, fields: { status: "rejected" } })))
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const sleep = vi.fn(async () => {})
+    const notReady = Object.assign(async () => ({ ok: false as const, reason: "whatsapp_not_configured" }), { ready: false })
+    const report = await w.run({ simulation: false, whatsapp: notReady, sleep })
+    expect(report.rejected).toEqual([w.requestId])
+    expect(report.errors).toEqual([expect.objectContaining({ step: "notify", id: w.requestId })])
+    expect(w.reqRow().fields["send-claim"]).toBeUndefined()
+    expect(sleep).not.toHaveBeenCalled()
+  })
+
+  it("a malformed claim does not block the record", async () => {
+    const w = await world()
+    await w.airtable.update("guarantors", [{ id: w.g(1).id, fields: { "send-claim": "garbage" } }])
+    expect((await w.run()).invited).toBe(3)
+  })
+
+  it("two runs at once notify the applicant once", async () => {
+    const w = await world()
+    const { links } = await w.run()
+    await w.answer(w.tokenOf(links!, 1), "reject", 1)
+    await w.answer(w.tokenOf(links!, 3), "reject", 3)
+    await Promise.all([w.run({ runId: "run-a" }), w.run({ runId: "run-b" })])
+    expect(w.reqRow().fields.status).toBe("rejected")
+    expect(w.sent.filter((m) => m.template === "request_rejected")).toHaveLength(1)
   })
 })
 
@@ -236,7 +348,8 @@ describe("steps 2–5: quorum and release", () => {
     expect(vi.mocked(generarPagare).mock.calls[0][0]).toMatchObject({ autorizacion: "SIM-job-0001", requestedAmount: 1000, fullName: "Solicitante Ficticio" })
     expect(vi.mocked(releaseRequest)).not.toHaveBeenCalled()
     expect(vi.mocked(validateCupo)).not.toHaveBeenCalled()
-    expect(w.sent.find((m) => m.template === "contract_approved")).toMatchObject({ to: "55559999" })
+    // No WhatsApp to the applicant on release: the pagaré webhook sends the PDF.
+    expect(w.sent.filter((m) => m.to === "55559999")).toEqual([])
 
     // Step 6 ran in the same pass: one lead per authorized guarantor, thanked once.
     expect(report.leads).toBe(2)
@@ -270,7 +383,8 @@ describe("steps 2–5: quorum and release", () => {
     await Promise.all([w.run({ runId: "run-a" }), w.run({ runId: "run-b" })])
     expect(w.disburse).toHaveBeenCalledTimes(1)
     expect(w.reqRow().fields.status).toBe("disbursed")
-    expect(w.sent.filter((m) => m.template === "contract_approved")).toHaveLength(1)
+    // Each authorized guarantor is thanked exactly once (send claims).
+    expect(w.sent.filter((m) => m.template === "guarantor_thanks").map((m) => m.to).sort()).toEqual(["55550001", "55550002"])
   })
 
   it("race with a stale run: a run that listed the request before another released it never re-opens or re-releases it", async () => {
@@ -325,7 +439,7 @@ describe("steps 2–5: quorum and release", () => {
   it("a claim confirmed too long after the read aborts the release (no money moves, reported stuck)", async () => {
     const w = await world()
     await w.airtable.update("requests", [{ id: w.requestId, fields: { status: "quorum" } }])
-    // Clock reads: release step start, budget check, read before claiming, after the claim write.
+    // Clock reads: run start, budget check, read before claiming, after the claim write.
     // Read → confirmed claim takes 100 units against a pause of 12: more than half → abort.
     const reads = [0, 0, 0, 100]
     const clock = () => reads.shift() ?? 100
@@ -376,7 +490,7 @@ describe("steps 2–5: quorum and release", () => {
     expect(report.errors.filter((e) => e.step === "record")).toHaveLength(3)
     expect(w.reqRow().fields.status).toBe("releasing")
     expect(errors.join("\n")).toContain(`RELEASED BUT NOT RECORDED: request ${w.requestId}, return code 0`)
-    expect(w.sent.find((m) => m.template === "contract_approved")).toBeUndefined()
+    expect(w.sent.filter((m) => m.template === "guarantor_thanks")).toEqual([])
     // Next run: never released again.
     expect((await w.run()).released).toEqual([])
     expect(w.disburse).toHaveBeenCalledTimes(1)

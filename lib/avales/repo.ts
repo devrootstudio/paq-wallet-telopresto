@@ -70,6 +70,8 @@ export interface RequestFields {
   "expires-at"?: string
   "release-code"?: string
   "release-claim"?: string
+  /** The job run sending this request's WhatsApp notice: "<runId>|<ISO time>" (job.ts, send claims). */
+  "send-claim"?: string
   /** Created in simulation (test bypass). Absent (unchecked) on real requests. */
   test?: boolean
   audit?: string
@@ -96,6 +98,8 @@ export interface GuarantorFields {
   "answer-claim"?: string
   /** Simulation only: the guarantor link of a test request, for local testing from Airtable. */
   "dev-link"?: string
+  /** The job run sending this guarantor's invitation: "<runId>|<ISO time>" (job.ts, send claims). */
+  "send-claim"?: string
 }
 
 export interface SubmitOutcome {
