@@ -5,10 +5,10 @@ import { useWizardStore } from "@/lib/store"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { ChevronDown } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { cn } from "@/lib/utils"
 import { handleStep1Submit } from "@/lib/step-handlers"
-import { EMPRESAS_GT, SECTORES } from "@/lib/empresas"
+import { EMPRESAS_GT, SECTORES, cambioDeEmpresa, empresaOtraDeRuta, normalizarTexto, validarEmpresaOtra } from "@/lib/empresas"
 
 // Helper component for tooltips
 export const ErrorTooltip = ({ message }: { message: string }) => {
@@ -22,9 +22,19 @@ export const ErrorTooltip = ({ message }: { message: string }) => {
 }
 
 export default function Step1Form() {
-  const { formData, updateFormData, isLoading, setLoading, setErrorStep, nextStepAsync, goToStepAsync } = useWizardStore()
+  const { formData, updateFormData, isLoading, setLoading, setErrorStep, nextStepAsync, goToStepAsync, ruta } =
+    useWizardStore()
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [touched, setTouched] = useState<Record<string, boolean>>({})
+  // /telopresto: the company is always typed (general public). /adelanto: only the listed companies.
+  const otra = empresaOtraDeRuta(ruta, formData.empresaOtra)
+  const conLista = ruta !== "telopresto"
+
+  // Keeps the store in line with the product, so Step 1, Step 3b and the records all see the same.
+  useEffect(() => {
+    if (formData.empresaOtra === otra) return
+    updateFormData(otra ? { empresaOtra: true } : cambioDeEmpresa(""))
+  }, [formData.empresaOtra, otra, updateFormData])
 
   const validateField = (name: string, value: string) => {
     let error = ""
@@ -101,9 +111,19 @@ export default function Step1Form() {
         break
       }
       case "empresa": {
-        if (!value) {
+        if (otra) {
+          error = validarEmpresaOtra({ ...formData, empresaOtra: true, empresa: value }).empresa ?? ""
+        } else if (!value) {
           error = "Selecciona tu empresa"
         }
+        break
+      }
+      case "empresaTelefono": {
+        error = validarEmpresaOtra({ ...formData, empresaOtra: otra, empresaTelefono: value }).empresaTelefono ?? ""
+        break
+      }
+      case "empresaDireccion": {
+        error = validarEmpresaOtra({ ...formData, empresaOtra: otra, empresaDireccion: value }).empresaDireccion ?? ""
         break
       }
       case "edad": {
@@ -162,6 +182,12 @@ export default function Step1Form() {
       { name: "salary", value: formData.salary },
       { name: "paymentFrequency", value: formData.paymentFrequency },
       { name: "empresa", value: formData.empresa },
+      ...(otra
+        ? [
+            { name: "empresaTelefono", value: formData.empresaTelefono },
+            { name: "empresaDireccion", value: formData.empresaDireccion },
+          ]
+        : []),
       { name: "edad", value: formData.edad },
       { name: "estadoCivil", value: formData.estadoCivil },
       { name: "domicilio", value: formData.domicilio },
@@ -196,6 +222,9 @@ export default function Step1Form() {
         salary: formData.salary,
         paymentFrequency: formData.paymentFrequency,
         empresa: formData.empresa,
+        empresaOtra: otra,
+        empresaTelefono: formData.empresaTelefono,
+        empresaDireccion: formData.empresaDireccion,
         edad: formData.edad,
         estadoCivil: formData.estadoCivil,
         domicilio: formData.domicilio,
@@ -207,6 +236,7 @@ export default function Step1Form() {
         updateFormData,
         goToStepAsync,
         formData,
+        ruta,
       },
     )
   }
@@ -328,8 +358,24 @@ export default function Step1Form() {
       hasError && "border-red-500 focus-visible:ring-red-500",
     )
 
-  // Gate: all other fields stay disabled until an empresa is selected
-  const empresaSelected = Boolean(formData.empresa)
+  // Gate (/adelanto): all other fields stay disabled until a company is picked from the list
+  const empresaSelected = Boolean(formData.empresa) || otra
+
+  // Picking a company from the list (/adelanto)
+  const handleEmpresaSelect = (value: string) => {
+    updateFormData(cambioDeEmpresa(value))
+    setErrors((prev) => {
+      const next = { ...prev }
+      delete next.empresa
+      delete next.empresaTelefono
+      delete next.empresaDireccion
+      return next
+    })
+  }
+
+  const handleEmpresaTelefonoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    handleChange("empresaTelefono", e.target.value.replace(/\D/g, "").slice(0, 8))
+  }
 
   return (
     <div className="w-full max-w-xl mx-auto px-4 py-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
@@ -339,33 +385,105 @@ export default function Step1Form() {
 
       <form onSubmit={handleSubmit} className="space-y-3">
 
-        {/* Empresa — primer campo */}
-        <div className="relative space-y-1">
-          <label className="text-white text-xs font-medium ml-1">Empresa</label>
-          <div className="relative">
-            <select
-              className={selectClass(!!errors.empresa)}
-              value={formData.empresa}
-              onChange={(e) => { handleChange("empresa", e.target.value); handleBlur("empresa", e.target.value) }}
-            >
-              <option value="" disabled hidden>Selecciona tu empresa</option>
-              {SECTORES.map((sector) => (
-                <optgroup key={sector} label={sector}>
-                  {EMPRESAS_GT.filter((e) => e.sector === sector).map((empresa) => (
-                    <option key={empresa.value} value={empresa.label}>{empresa.label}</option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
-            <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500 pointer-events-none" />
-            {errors.empresa && <ErrorTooltip message={errors.empresa} />}
+        {/* Empresa — primer campo. /adelanto: list only. /telopresto: typed below, no list. */}
+        {conLista ? (
+          <div className="relative space-y-1">
+            <label className="text-white text-xs font-medium ml-1">Empresa</label>
+            <div className="relative">
+              <select
+                className={selectClass(!!errors.empresa)}
+                value={formData.empresa}
+                onChange={(e) => handleEmpresaSelect(e.target.value)}
+              >
+                <option value="" disabled hidden>Selecciona tu empresa</option>
+                {SECTORES.map((sector) => (
+                  <optgroup key={sector} label={sector}>
+                    {EMPRESAS_GT.filter((e) => e.sector === sector).map((empresa) => (
+                      <option key={empresa.value} value={empresa.label}>{empresa.label}</option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+              <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500 pointer-events-none" />
+              {errors.empresa && <ErrorTooltip message={errors.empresa} />}
+            </div>
+            {!empresaSelected && (
+              <p className="text-paq-yellow text-xs ml-1 mt-1">
+                Selecciona tu empresa para habilitar el resto del formulario.
+              </p>
+            )}
           </div>
-          {!empresaSelected && (
-            <p className="text-paq-yellow text-xs ml-1 mt-1">
-              Selecciona tu empresa para habilitar el resto del formulario.
-            </p>
-          )}
-        </div>
+        ) : (
+          <p className="text-white text-sm font-semibold ml-1">Datos de la empresa donde trabajas</p>
+        )}
+
+        {/* Company typed by hand (/telopresto) */}
+        {otra && (
+          <div className="space-y-3 rounded-lg border border-white/20 p-3">
+            <div className="relative space-y-1">
+              <label htmlFor="empresa-otra-nombre" className="text-white text-xs font-medium ml-1">
+                Nombre de la empresa
+              </label>
+              <div className="relative">
+                <Input
+                  id="empresa-otra-nombre"
+                  placeholder="Nombre de tu empresa"
+                  value={formData.empresa}
+                  onChange={(e) => handleChange("empresa", e.target.value)}
+                  onBlur={(e) => {
+                    // Stored trimmed: this name goes to the contract and the pagaré.
+                    const nombre = normalizarTexto(e.target.value)
+                    updateFormData({ empresa: nombre })
+                    handleBlur("empresa", nombre)
+                  }}
+                  className={cn("h-11", errors.empresa && "border-red-500 focus-visible:ring-red-500")}
+                  maxLength={200}
+                />
+                {errors.empresa && <ErrorTooltip message={errors.empresa} />}
+              </div>
+            </div>
+            <div className="relative space-y-1">
+              <label htmlFor="empresa-otra-telefono" className="text-white text-xs font-medium ml-1">
+                Teléfono de la empresa
+              </label>
+              <div className="relative">
+                <Input
+                  id="empresa-otra-telefono"
+                  placeholder="0000 0000"
+                  type="tel"
+                  inputMode="numeric"
+                  value={formatPhone(formData.empresaTelefono)}
+                  onChange={handleEmpresaTelefonoChange}
+                  onBlur={() => handleBlur("empresaTelefono", formData.empresaTelefono)}
+                  className={cn("h-11", errors.empresaTelefono && "border-red-500 focus-visible:ring-red-500")}
+                  maxLength={9}
+                />
+                {errors.empresaTelefono && <ErrorTooltip message={errors.empresaTelefono} />}
+              </div>
+            </div>
+            <div className="relative space-y-1">
+              <label htmlFor="empresa-otra-direccion" className="text-white text-xs font-medium ml-1">
+                Dirección de la empresa
+              </label>
+              <div className="relative">
+                <Input
+                  id="empresa-otra-direccion"
+                  placeholder="Calle, número, zona y municipio"
+                  value={formData.empresaDireccion}
+                  onChange={(e) => handleChange("empresaDireccion", e.target.value)}
+                  onBlur={(e) => {
+                    const direccion = normalizarTexto(e.target.value)
+                    updateFormData({ empresaDireccion: direccion })
+                    handleBlur("empresaDireccion", direccion)
+                  }}
+                  className={cn("h-11", errors.empresaDireccion && "border-red-500 focus-visible:ring-red-500")}
+                  maxLength={300}
+                />
+                {errors.empresaDireccion && <ErrorTooltip message={errors.empresaDireccion} />}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Fila 1: DPI — ancho completo */}
         <div className="relative space-y-1">

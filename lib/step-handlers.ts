@@ -1,6 +1,7 @@
 "use client"
 
 import type { WizardState } from "./store"
+import { empresaOtraDeRuta } from "@/lib/empresas"
 import { submitStep0Form, submitStep1Form, submitStep2Form, resendToken } from "@/app/actions"
 
 // Re-export types for convenience
@@ -117,11 +118,15 @@ export async function handleStep1Submit(
     edad: string
     estadoCivil: string
     domicilio: string
+    empresaOtra?: boolean
+    empresaTelefono?: string
+    empresaDireccion?: string
   },
-  store: Pick<WizardState, "nextStepAsync" | "setLoading" | "setErrorStep" | "updateFormData" | "goToStepAsync" | "formData">,
+  store: Pick<WizardState, "nextStepAsync" | "setLoading" | "setErrorStep" | "updateFormData" | "goToStepAsync" | "formData" | "ruta">,
 ) {
   // Activate global loader
   store.setLoading(true)
+  const otra = empresaOtraDeRuta(store.ruta ?? null, formData.empresaOtra ?? false)
 
   try {
     // Prepare data for server action
@@ -134,13 +139,19 @@ export async function handleStep1Submit(
       startDate: formData.startDate,
       salary: formData.salary,
       paymentFrequency: formData.paymentFrequency,
-      empresa: formData.empresa,
+      empresa: formData.empresa.trim(),
+      // Company typed by hand (always in /telopresto, never in /adelanto): phone and address only travel then.
+      empresaOtra: otra,
+      empresaTelefono: otra ? (formData.empresaTelefono ?? "").replace(/\s/g, "") : "",
+      empresaDireccion: otra ? (formData.empresaDireccion ?? "").trim() : "",
       edad: formData.edad,
       estadoCivil: formData.estadoCivil,
       domicilio: formData.domicilio,
       autorizacion: store.formData.autorizacion,
       nextAction: store.formData.nextAction,
       clientId: store.formData.clientId,
+      // Product of the page (/adelanto or /telopresto): only recorded in applications.
+      ruta: store.ruta ?? undefined,
     }
 
     // Call server action
@@ -184,7 +195,7 @@ export async function handleStep1Submit(
 export async function handleStep2Submit(
   phone: string,
   token: string,
-  store: Pick<WizardState, "nextStepAsync" | "updateFormData" | "setLoading" | "setErrorStep" | "formData">,
+  store: Pick<WizardState, "nextStepAsync" | "updateFormData" | "setLoading" | "setErrorStep" | "formData" | "ruta">,
 ) {
   // Activate global loader
   store.setLoading(true)
@@ -195,6 +206,8 @@ export async function handleStep2Submit(
       phone: phone.replace(/\s/g, ""),
       token: token,
       autorizacion: store.formData.autorizacion,
+      // Product of the page (/adelanto or /telopresto): only recorded in applications.
+      ruta: store.ruta ?? undefined,
     }
 
     // Call server action to validate token

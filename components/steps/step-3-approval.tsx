@@ -6,6 +6,108 @@ import { useState } from "react"
 import { Input } from "@/components/ui/input"
 import { ErrorTooltip } from "./step-1-form" // importing ErrorTooltip
 import { submitStep3Form } from "@/app/actions"
+import type { WizardState } from "@/lib/store"
+import { STEP3_LOCK_MESSAGES } from "@/lib/avales/types"
+
+/**
+ * true for a failed disbursement the applicant can retry from Step 3: the server could not check
+ * whether the authorization has a guarantor request (storage did not answer), so nothing was
+ * disbursed. Step 3 stays open instead of going to the error screen. Matches the server's exact text.
+ */
+export function isRetryableDisbursementError(result: { success: boolean; errorType?: string; error?: string }): boolean {
+  return (
+    !result.success && result.errorType === "disbursement" && result.error === STEP3_LOCK_MESSAGES.verify_unavailable
+  )
+}
+
+/**
+ * /telopresto: "Solicitar aval" opens Step 3b. Never disburses. Returns the error to show, or null.
+ */
+export function openGuarantorsForm(
+  formData: WizardState["formData"],
+  setAvalStage: WizardState["setAvalStage"],
+): string | null {
+  if (!formData.phone || !formData.idSolicitud || !formData.requestedAmount || formData.requestedAmount <= 0) {
+    return "Faltan datos necesarios para procesar la solicitud"
+  }
+  if (!formData.autorizacion) return "Error: número de autorización no encontrado"
+  setAvalStage("avales")
+  return null
+}
+
+/**
+ * /adelanto: "Solicítalo ahora" disburses through submitStep3Form. Returns a validation error to show
+ * on Step 3 (nothing was sent), or null. When the server could not check the request yet, Step 3
+ * stays open with that message (`stepNotice`); any other failure goes to the error screen.
+ */
+export async function requestDisbursement(
+  formData: WizardState["formData"],
+  ruta: WizardState["ruta"],
+  store: Pick<WizardState, "nextStepAsync" | "updateFormData" | "setLoading" | "setErrorStep" | "setStepNotice">,
+  send: typeof submitStep3Form = submitStep3Form,
+): Promise<string | null> {
+  // Only /adelanto disburses from the browser (the server also refuses requests that have guarantors).
+  if (ruta !== "adelanto") return null
+
+  if (!formData.phone || !formData.idSolicitud || !formData.requestedAmount || formData.requestedAmount <= 0) {
+    return "Faltan datos necesarios para procesar la solicitud"
+  }
+  if (!formData.autorizacion) return "Error: número de autorización no encontrado"
+
+  // Commission = requested amount - amount to deposit
+  const comision = formData.requestedAmount - formData.disbursementAmount
+
+  store.setStepNotice(null)
+  store.setLoading(true)
+
+  try {
+    const result = await send({
+      phone: formData.phone,
+      idSolicitud: formData.idSolicitud,
+      monto: formData.requestedAmount,
+      comision: comision,
+      // Authorization number generated at step 0
+      autorizacion: formData.autorizacion,
+      identification: formData.identification,
+      fullName: formData.fullName,
+      email: formData.email,
+      empresa: formData.empresa,
+      edad: formData.edad,
+      estadoCivil: formData.estadoCivil,
+      domicilio: formData.domicilio,
+      fingerprint: formData.fingerprint,
+      screenResolution: formData.screenResolution,
+      idiomaBrowser: formData.idiomaBrowser,
+      ipInfo: formData.ipInfo,
+      otpHash: formData.otpHash,
+      comisionPorcentaje: formData.comisionPorcentaje,
+      // Only recorded in applications: the server decides with its own lock, not with this value.
+      ruta,
+    })
+
+    if (result.success) {
+      store.updateFormData({
+        hasCommissionIssue: result.hasCommissionIssue ?? false,
+        pagareUrl: result.pagareUrl || "",
+      })
+      // Advance to step 4
+      await store.nextStepAsync()
+    } else if (isRetryableDisbursementError(result)) {
+      // Nothing was disbursed: stay in Step 3 with the message and the button enabled.
+      store.setLoading(false)
+      store.setStepNotice(result.error ?? null)
+    } else {
+      // Disbursement failed
+      store.setLoading(false)
+      store.setErrorStep("general", result.error || "Error al ejecutar el desembolso")
+    }
+  } catch (error) {
+    console.error("Error executing disbursement:", error)
+    store.setLoading(false)
+    store.setErrorStep("general", error instanceof Error ? error.message : "Error desconocido al ejecutar el desembolso")
+  }
+  return null
+}
 
 // Helper function to calculate commission
 const calculateCommission = (requestedAmount: number): number => {
@@ -47,76 +149,40 @@ const calculateDisbursementAmount = (requestedAmount: number): number => {
 }
 
 export default function Step3Approval() {
-  const { nextStepAsync, formData, updateFormData, setLoading, setErrorStep, isLoading } = useWizardStore()
+  const {
+    nextStepAsync,
+    formData,
+    updateFormData,
+    setLoading,
+    setErrorStep,
+    isLoading,
+    ruta,
+    setAvalStage,
+    stepNotice,
+    setStepNotice,
+  } = useWizardStore()
   const [isEditing, setIsEditing] = useState(false)
   const [editAmount, setEditAmount] = useState("")
   const [error, setError] = useState<string | null>(null) // state for validation error
 
   const APPROVED_AMOUNT = formData.approvedAmount || 0 // Get approved amount from store
 
+  // The page's product (set by the Wizard on mount). Until then (`null`) the screen stays neutral.
+  const isAvalRoute = ruta === "telopresto"
+  const isNormalRoute = ruta === "adelanto"
+
+  const handleRequestGuarantors = () => setError(openGuarantorsForm(formData, setAvalStage))
+
   const handleRequestDisbursement = async () => {
-    // Validate required data
-    if (!formData.phone || !formData.idSolicitud || !formData.requestedAmount || formData.requestedAmount <= 0) {
-      setError("Faltan datos necesarios para procesar la solicitud")
-      return
-    }
-
-    // Validate authorization number exists
-    if (!formData.autorizacion) {
-      setError("Error: número de autorización no encontrado")
-      return
-    }
-
-    // Calculate commission (monto - disbursementAmount)
-    const comision = formData.requestedAmount - formData.disbursementAmount
-
-    // Use authorization number from store (generated at step 0)
-    const autorizacion = formData.autorizacion
-
-    setLoading(true)
     setError(null)
-
-    try {
-      const result = await submitStep3Form({
-        phone: formData.phone,
-        idSolicitud: formData.idSolicitud,
-        monto: formData.requestedAmount,
-        comision: comision,
-        autorizacion: autorizacion,
-        identification: formData.identification,
-        fullName: formData.fullName,
-        email: formData.email,
-        empresa: formData.empresa,
-        edad: formData.edad,
-        estadoCivil: formData.estadoCivil,
-        domicilio: formData.domicilio,
-        fingerprint: formData.fingerprint,
-        screenResolution: formData.screenResolution,
-        idiomaBrowser: formData.idiomaBrowser,
-        ipInfo: formData.ipInfo,
-        otpHash: formData.otpHash,
-        comisionPorcentaje: formData.comisionPorcentaje,
-      })
-
-      if (result.success) {
-        updateFormData({
-          hasCommissionIssue: result.hasCommissionIssue ?? false,
-          pagareUrl: result.pagareUrl || "",
-        })
-        // Advance to step 4
-        await nextStepAsync()
-      } else {
-        // Disbursement failed
-        const errorMsg = result.error || "Error al ejecutar el desembolso"
-        setLoading(false)
-        setErrorStep("general", errorMsg)
-      }
-    } catch (error) {
-      console.error("Error executing disbursement:", error)
-      const errorMsg = error instanceof Error ? error.message : "Error desconocido al ejecutar el desembolso"
-      setLoading(false)
-      setErrorStep("general", errorMsg)
-    }
+    const problem = await requestDisbursement(formData, ruta, {
+      nextStepAsync,
+      updateFormData,
+      setLoading,
+      setErrorStep,
+      setStepNotice,
+    })
+    if (problem) setError(problem)
   }
 
   // Calculate amounts for display (use editAmount when editing, otherwise use formData)
@@ -130,6 +196,7 @@ export default function Step3Approval() {
     setEditAmount(formData.requestedAmount.toString())
     setIsEditing(true)
     setError(null) // reset error on edit start
+    setStepNotice(null)
   }
 
   const handleFocus = () => {
@@ -222,24 +289,50 @@ export default function Step3Approval() {
                   • El adelanto se debitará en tu próxima nómina
                 </p>
               </div>
-              {!isEditing && (
+              {!isEditing && isNormalRoute && (
                 <p className="text-xs text-paq-green/70 text-left leading-relaxed italic mt-2">
                   • <span className="font-semibold">Importante:</span> Al presionar <span className="font-semibold">"Solicítalo ahora"</span> se depositará automáticamente el adelanto solicitado.
                 </p>
               )}
+              {!isEditing && isAvalRoute && (
+                <p className="text-xs text-paq-green/70 text-left leading-relaxed italic mt-2">
+                  • <span className="font-semibold">Importante:</span> Al presionar <span className="font-semibold">"Solicitar aval"</span> ingresarás 3 referencias personales. El depósito se realiza cuando al menos 2 de ellas avalen tu solicitud.
+                </p>
+              )}
         </div>
+
+        {!isEditing && ruta !== null && (error ?? stepNotice) && (
+          <p role="alert" className="w-full px-4 mb-2 text-xs font-semibold text-red-700 text-left">
+            {error ?? stepNotice}
+          </p>
+        )}
 
         <div className="flex flex-col gap-3 w-full mt-2">
           {!isEditing ? (
             <>
-              <Button
-                onClick={handleRequestDisbursement}
-                variant="paqDark"
-                className="rounded-full w-full text-sm h-12"
-                disabled={isLoading}
-              >
-                {isLoading ? "PROCESANDO..." : "Solicítalo ahora"}
-              </Button>
+              {ruta === null ? (
+                <Button variant="paqDark" className="rounded-full w-full text-sm h-12" disabled>
+                  Cargando...
+                </Button>
+              ) : isAvalRoute ? (
+                <Button
+                  onClick={handleRequestGuarantors}
+                  variant="paqDark"
+                  className="rounded-full w-full text-sm h-12"
+                  disabled={isLoading}
+                >
+                  Solicitar aval
+                </Button>
+              ) : (
+                <Button
+                  onClick={handleRequestDisbursement}
+                  variant="paqDark"
+                  className="rounded-full w-full text-sm h-12"
+                  disabled={isLoading}
+                >
+                  {isLoading ? "PROCESANDO..." : "Solicítalo ahora"}
+                </Button>
+              )}
 
               <Button
                 onClick={handleEditClick}

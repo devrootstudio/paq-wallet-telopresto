@@ -1,4 +1,5 @@
 import { create } from "zustand"
+import type { Ruta } from "@/lib/avales/types"
 
 type Step = 0 | 1 | 2 | 3 | 4 | 5
 
@@ -20,7 +21,10 @@ interface FormData {
   autorizacion: string // Authorization number generated at step 0 for end-to-end tracking
   clientId: string // Client ID from system - used to determine if we should edit or create profile
   nextAction: "create" | "edit" | "continue" // Indicates the next action for step 1
-  empresa: string
+  empresa: string // Company name: picked from the list, or typed when empresaOtra is true
+  empresaOtra: boolean // "Otra": the company is not in the list
+  empresaTelefono: string // Only with empresaOtra: company phone (8 digits)
+  empresaDireccion: string // Only with empresaOtra: company address
   edad: string
   estadoCivil: string
   domicilio: string
@@ -43,7 +47,26 @@ interface FormData {
   pagareUrl: string
 }
 
-type ErrorType = "token" | "cupo" | "general" | "phone_number" | null
+type ErrorType = "token" | "cupo" | "general" | "phone_number" | "disbursement" | null
+
+
+/**
+ * Screens of the guarantor route that live inside Step 3:
+ * - `avales`: Step 3b, the form with the 3 guarantors.
+ * - `en-revision`: the request was saved and waits for 2 of 3 guarantors.
+ */
+export type AvalStage = "avales" | "en-revision" | null
+
+/** What the "en revisión" screen needs once the request is saved. */
+export interface GuarantorRequestSummary {
+  /** Requested amount as stored by the server (the original one when `reused`). */
+  amount: number
+  expiresAt: string
+  /** true when a request with the same authorization already existed (safe retry). */
+  reused: boolean
+  /** false only on a retry over a request that already expired or was resolved. */
+  open: boolean
+}
 
 export interface WizardState {
   step: Step
@@ -51,6 +74,24 @@ export interface WizardState {
   formData: FormData
   errorMessage: string | null
   errorFromStep: Step | null
+  /**
+   * Product of the page the applicant entered through: `/adelanto` (Step 3 disburses) or
+   * `/telopresto` (Step 3 opens Paso 3b). Set by the Wizard from its `ruta` prop on mount; `null`
+   * only until then. `reset` keeps it: the product belongs to the page, not to the attempt.
+   */
+  ruta: Ruta | null
+  avalStage: AvalStage
+  guarantorRequest: GuarantorRequestSummary | null
+  /**
+   * Message shown on the current step after a failure the applicant can retry there (e.g. Step 3
+   * when the server could not check the request yet). Kept in the store because the step unmounts
+   * while the global loader is on.
+   */
+  stepNotice: string | null
+  setRuta: (ruta: Ruta) => void
+  setAvalStage: (stage: AvalStage) => void
+  setGuarantorRequest: (summary: GuarantorRequestSummary | null) => void
+  setStepNotice: (message: string | null) => void
   setStep: (step: Step) => void
   setLoading: (loading: boolean) => void
   setErrorStep: (errorType?: ErrorType, errorMessage?: string) => void
@@ -67,6 +108,10 @@ export const useWizardStore = create<WizardState>((set) => ({
   isLoading: false,
   errorMessage: null,
   errorFromStep: null,
+  ruta: null,
+  avalStage: null,
+  guarantorRequest: null,
+  stepNotice: null,
   formData: {
     identification: "",
     fullName: "",
@@ -86,6 +131,9 @@ export const useWizardStore = create<WizardState>((set) => ({
     clientId: "", // Client ID from system - used to determine if we should edit or create profile
     nextAction: "continue", // Default behavior: just continue normal flow
     empresa: "",
+    empresaOtra: false,
+    empresaTelefono: "",
+    empresaDireccion: "",
     edad: "",
     estadoCivil: "",
     domicilio: "",
@@ -97,6 +145,10 @@ export const useWizardStore = create<WizardState>((set) => ({
     comisionPorcentaje: 0,
     pagareUrl: "",
   },
+  setRuta: (ruta) => set({ ruta }),
+  setAvalStage: (avalStage) => set({ avalStage }),
+  setGuarantorRequest: (guarantorRequest) => set({ guarantorRequest }),
+  setStepNotice: (stepNotice) => set({ stepNotice }),
   setStep: (step) => set({ step }),
   setLoading: (loading) => set({ isLoading: loading }),
   setErrorStep: (errorType, errorMessage) =>
@@ -129,6 +181,9 @@ export const useWizardStore = create<WizardState>((set) => ({
             clientId: "",
             nextAction: "continue",
             empresa: "",
+            empresaOtra: false,
+            empresaTelefono: "",
+            empresaDireccion: "",
             edad: "",
             estadoCivil: "",
             domicilio: "",
@@ -224,12 +279,16 @@ export const useWizardStore = create<WizardState>((set) => ({
       }
       return { formData: updatedData }
     }),
+  // Keeps `ruta`: the wizard starts over inside the same product (the page did not change).
   reset: () =>
     set({
       step: 0,
       isLoading: false,
       errorMessage: null,
       errorFromStep: null,
+      avalStage: null,
+      guarantorRequest: null,
+      stepNotice: null,
       formData: {
         identification: "",
         fullName: "",
@@ -249,6 +308,9 @@ export const useWizardStore = create<WizardState>((set) => ({
         clientId: "",
         nextAction: "continue",
         empresa: "",
+        empresaOtra: false,
+        empresaTelefono: "",
+        empresaDireccion: "",
         edad: "",
         estadoCivil: "",
         domicilio: "",
