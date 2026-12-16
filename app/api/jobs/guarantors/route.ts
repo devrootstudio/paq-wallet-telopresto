@@ -50,7 +50,7 @@ export async function POST(request: Request) {
 
   running = runGuarantorJob({
     airtable,
-    // Simulated in simulation; outside it nothing is sent until the n8n Wa2Desk integration exists.
+    // WhatsApp Cloud API with WHATSAPP_TOKEN + WHATSAPP_PHONE_NUMBER_ID; simulated in simulation.
     whatsapp: whatsappSender(simulation),
     baseUrl: baseUrl.replace(/\/+$/, ""),
     simulation,

@@ -55,7 +55,7 @@ Además, el server necesita en su entorno `RENAP_TOKEN` y acceso a la API de REN
 
 ## Requisitos del server
 
-- `next dev` con `ENABLE_TEST_BYPASS=true`. Simula `valida_cupo` y el desembolso; WhatsApp siempre está simulado. RENAP **no** se simula.
+- `next dev` con `ENABLE_TEST_BYPASS=true`. Simula `valida_cupo` y el desembolso; WhatsApp está simulado (salvo `WHATSAPP_LIVE_IN_SIMULATION=1`, que no se usa en E2E). RENAP **no** se simula.
 - Credenciales del almacenamiento (`AIRTABLE_TOKEN`, `AIRTABLE_BASE_ID`) en el entorno del server. Los tests no las leen.
 - `JOBS_SECRET` es opcional: con el bypass, la rutina acepta el valor de desarrollo.
 - `RENAP_TOKEN` (y, opcional, `RENAP_BASE_URL`, solo el origen `https://host`) solo para la prueba manual de aceptación.

@@ -42,7 +42,7 @@ export default function DevRutina() {
   return (
     <main className="min-h-screen w-full bg-paq-green text-white">
       <div className="bg-amber-400 px-3 py-1 text-center text-xs font-bold text-amber-950">
-        DEV · rutina de avales (WhatsApp y desembolso simulados)
+        DEV · rutina de avales (desembolso simulado; WhatsApp simulado salvo WHATSAPP_LIVE_IN_SIMULATION=1)
       </div>
       <div className="mx-auto w-full max-w-2xl px-4 py-6">
         <h1 className="mb-4 text-xl font-bold">Rutina de avales</h1>
@@ -79,7 +79,7 @@ export default function DevRutina() {
             </ul>
             {report.links && report.links.length > 0 && (
               <div>
-                <h2 className="mb-1 font-bold">Links de avales (WhatsApp simulado)</h2>
+                <h2 className="mb-1 font-bold">Links de avales</h2>
                 <ul className="space-y-1">
                   {report.links.map((l) => (
                     <li key={`${l.requestId}-${l.position}`}>

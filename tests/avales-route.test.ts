@@ -13,6 +13,9 @@ beforeEach(() => {
   vi.stubEnv("JOBS_SECRET", "")
   vi.stubEnv("ENABLE_TEST_BYPASS", "")
   vi.stubEnv("APP_BASE_URL", "")
+  vi.stubEnv("WHATSAPP_TOKEN", "")
+  vi.stubEnv("WHATSAPP_PHONE_NUMBER_ID", "")
+  vi.stubEnv("WHATSAPP_LIVE_IN_SIMULATION", "")
   vi.spyOn(console, "info").mockImplementation(() => {})
 })
 
@@ -72,7 +75,7 @@ describe("POST /api/jobs/guarantors", () => {
     expect(body.links[0].url).toMatch(/^https:\/\/app\.example\/telopresto\/aval\//)
   })
 
-  it("in production with the bypass on: no development secret, no links, and no invitation while WhatsApp is not integrated", async () => {
+  it("in production with the bypass on: no development secret, no links, and no invitation while WhatsApp is not configured", async () => {
     vi.stubEnv("ENABLE_TEST_BYPASS", "true")
     vi.stubEnv("NODE_ENV", "production")
     seedPendingGuarantor("REAL-route-0001")

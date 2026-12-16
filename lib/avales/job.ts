@@ -6,7 +6,7 @@ import { isDisbursed, releaseRequest, type ReleaseResult, type ReleaseStore } fr
 import { validateCupo } from "@/lib/soap-client"
 import { createAvalesRepo, isTestRequest, TABLES, type GuarantorFields, type GuarantorStatus, type RequestFields, type RequestStatus } from "./repo"
 import { simulatedCupo } from "./runtime"
-import type { WhatsAppSender } from "./whatsapp"
+import type { WhatsAppMessage, WhatsAppSender } from "./whatsapp"
 
 /**
  * The guarantor job (contract §7), run by POST /api/jobs/guarantors. Server-side only.
@@ -30,7 +30,7 @@ import type { WhatsAppSender } from "./whatsapp"
  *
  * Simulation (test bypass, development/test only): valida_cupo and the disbursement return the fake
  * values the bypass uses in Step 3 (code 0) and the pagaré is generated as in that bypass; the
- * report lists the invitation links. WhatsApp is simulated in every mode for now (whatsapp.ts).
+ * report lists the invitation links. WhatsApp is simulated there (see whatsapp.ts).
  *
  * Privacy: logs carry record ids, counts and return codes only, never names, DPI, phones or tokens.
  */
@@ -204,7 +204,7 @@ export function defaultDisburse(simulation: boolean, airtable: AirtableClient) {
 }
 
 export async function runGuarantorJob(deps: JobDeps): Promise<JobReport> {
-  const { airtable, whatsapp } = deps
+  const { airtable } = deps
   const now = deps.now ?? (() => new Date())
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   const settle = deps.claimSettleMs ?? CLAIM_SETTLE_MS
@@ -231,6 +231,18 @@ export async function runGuarantorJob(deps: JobDeps): Promise<JobReport> {
     thanked: 0,
     errors: [],
   }
+  // After the first timeout or network error, skip the run's other sends: a hung provider would
+  // otherwise spend up to 10 s per message and eat the release budget. The next run retries.
+  let whatsappDown = false
+  const whatsapp: WhatsAppSender = Object.assign(
+    async (message: WhatsAppMessage) => {
+      if (whatsappDown) return { ok: false as const, reason: "whatsapp_skipped_after_outage" }
+      const result = await deps.whatsapp(message)
+      if (!result.ok && (result.reason === "meta_timeout" || result.reason === "meta_network")) whatsappDown = true
+      return result
+    },
+    { ready: deps.whatsapp.ready },
+  )
   const fail = (step: string, id: string | undefined, error: unknown) => {
     report.errors.push({ step, id, error: describe(error) })
     console.error(`[avales] job ${step} failed${id ? ` for ${id}` : ""}: ${describe(error)}`)
@@ -253,7 +265,7 @@ export async function runGuarantorJob(deps: JobDeps): Promise<JobReport> {
 
   // 1. Invite. Without a working WhatsApp no link is issued: guarantors stay `pending`.
   const pending = whatsapp.ready === false ? [] : await airtable.list<GuarantorFields>(TABLES.guarantors, { filterByFormula: `{status} = 'pending'` })
-  if (whatsapp.ready === false) console.warn("[avales] job: WhatsApp not integrated; invitations skipped (guarantors stay pending)")
+  if (whatsapp.ready === false) console.warn("[avales] job: WhatsApp not configured; invitations skipped (guarantors stay pending)")
   for (const listed of pending) {
     try {
       const request = await requestOf(listed.fields.request?.[0])
@@ -269,9 +281,9 @@ export async function runGuarantorJob(deps: JobDeps): Promise<JobReport> {
         variables: {
           guarantorName: g.fields["full-name"] ?? "",
           applicantName: request.fields["full-name"] ?? "",
-          relationship: g.fields.relationship ?? "",
           amount: String(request.fields["requested-amount"] ?? ""),
-          link: url,
+          // The template's button holds `${APP_BASE_URL}/telopresto/aval/`; only the token travels.
+          token,
         },
       })
       if (!sent.ok) {
@@ -279,7 +291,7 @@ export async function runGuarantorJob(deps: JobDeps): Promise<JobReport> {
         continue
       }
       // Local testing only: in simulation, a test request's guarantor link is also stored in
-      // `dev-link` so it can be opened from Airtable (no WhatsApp yet). Never outside simulation
+      // `dev-link` so it can be opened from Airtable (simulated WhatsApp sends nothing). Never outside simulation
       // or for real requests; a re-invitation overwrites it with the new link.
       const devLink = deps.simulation && isTestRequest(request.fields) ? { "dev-link": url } : {}
       await airtable.update(TABLES.guarantors, [
@@ -451,12 +463,7 @@ export async function runGuarantorJob(deps: JobDeps): Promise<JobReport> {
       console.error(`[avales] RELEASED BUT NOT RECORDED: request ${id}, return code ${outcome.returnCode}. Record it by hand.`)
       return { requestId: id, status: "releasing", returnCode: outcome.returnCode }
     }
-    const sent = await whatsapp({
-      template: "contract_approved",
-      to: claimed.fields.phone ?? "",
-      variables: { name: claimed.fields["full-name"] ?? "", amount: String(claimed.fields["requested-amount"] ?? ""), contract: outcome.contractUrl },
-    })
-    if (!sent.ok) fail("notify", id, new Error(sent.reason))
+    // No WhatsApp here: the pagaré webhook (lib/pagare.ts) already sends the applicant the PDF.
     return { requestId: id, status: "disbursed", returnCode: outcome.returnCode }
   }
 
