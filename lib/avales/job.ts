@@ -27,8 +27,9 @@ import type { WhatsAppMessage, WhatsAppSender } from "./whatsapp"
  * claim, waits CLAIM_SETTLE_MS once per batch and re-reads; only the run whose claim survived sends
  * (last writer wins, as with the release claim). A fresh claim of another run (SEND_CLAIM_TTL_MS) is
  * left alone, so a run that starts while another is sending never sends the same message again. A
- * failed send is retried once its claim is stale. Known limit: if the send succeeds but the write
- * that records it fails, the message goes out again after the TTL.
+ * failed invitation or thanks is retried once its claim is stale; an applicant notice is tried once
+ * (the request already changed state). Known limit: if the send succeeds but the write that records
+ * it fails, the message goes out again after the TTL.
  *
  * Simulation (test bypass, development/test only): valida_cupo and the disbursement return the fake
  * values the bypass uses in Step 3 (code 0) and the pagaré is generated as in that bypass; the
@@ -239,16 +240,18 @@ export async function runGuarantorJob(deps: JobDeps): Promise<JobReport> {
   }
   // After the first timeout or network error, skip the run's other sends: a hung provider would
   // otherwise spend up to 10 s per message and eat the release budget. The next run retries.
+  // Applicant notices are tried once (never retried), so they always get their own attempt.
   let whatsappDown = false
+  const sendNow = async (message: WhatsAppMessage) => {
+    const result = await deps.whatsapp(message)
+    if (!result.ok && (result.reason === "meta_timeout" || result.reason === "meta_network")) whatsappDown = true
+    return result
+  }
   const whatsapp: WhatsAppSender = Object.assign(
-    async (message: WhatsAppMessage) => {
-      if (whatsappDown) return { ok: false as const, reason: "whatsapp_skipped_after_outage" }
-      const result = await deps.whatsapp(message)
-      if (!result.ok && (result.reason === "meta_timeout" || result.reason === "meta_network")) whatsappDown = true
-      return result
-    },
+    async (message: WhatsAppMessage) => (whatsappDown ? { ok: false as const, reason: "whatsapp_skipped_after_outage" } : sendNow(message)),
     { ready: deps.whatsapp.ready },
   )
+  const canSend = deps.whatsapp.ready !== false
   const fail = (step: string, id: string | undefined, error: unknown) => {
     report.errors.push({ step, id, error: describe(error) })
     console.error(`[avales] job ${step} failed${id ? ` for ${id}` : ""}: ${describe(error)}`)
@@ -275,11 +278,11 @@ export async function runGuarantorJob(deps: JobDeps): Promise<JobReport> {
     const t = Date.parse(at ?? "")
     return !Number.isNaN(t) && now().getTime() - t < SEND_CLAIM_TTL_MS
   }
-  const writeClaim = async (table: string, id: string, readAt: number, value: string) => {
+  const writeClaim = async (table: string, step: string, id: string, readAt: number, value: string) => {
     // Never retried on a 429: a delayed claim write would only make this run step back.
     await airtable.update(table, [{ id, fields: { "send-claim": value } }], { rateLimitRetries: 0 })
     if (clock() - readAt <= settle / 2) return true
-    console.warn(`[avales] job send claim too slow for ${id}; not sending this run`)
+    fail(step, id, new Error("send claim too slow; not sent this run"))
     return false
   }
   /** One pause for the batch, then the records whose claim is still this run's. */
@@ -306,6 +309,10 @@ export async function runGuarantorJob(deps: JobDeps): Promise<JobReport> {
   }
   const sendNotices = async () => {
     const batch = notices.splice(0)
+    if (!canSend) {
+      for (const n of batch) fail("notify", n.request.id, new Error("whatsapp_not_configured"))
+      return
+    }
     const value = claimValue()
     const claimed: typeof batch = []
     for (const n of batch) {
@@ -313,7 +320,7 @@ export async function runGuarantorJob(deps: JobDeps): Promise<JobReport> {
         const readAt = clock()
         const fresh = await getRequest(n.request.id)
         if (!fresh || foreignClaim(fresh.fields["send-claim"])) continue
-        if (await writeClaim(TABLES.requests, n.request.id, readAt, value)) claimed.push(n)
+        if (await writeClaim(TABLES.requests, "notify", n.request.id, readAt, value)) claimed.push(n)
       } catch (error) {
         fail("notify", n.request.id, error)
       }
@@ -321,7 +328,7 @@ export async function runGuarantorJob(deps: JobDeps): Promise<JobReport> {
     const owned = await settleClaims<RequestFields>(TABLES.requests, "notify", claimed.map((n) => n.request.id), value)
     for (const n of claimed) {
       if (!owned.has(n.request.id)) continue
-      const res = await whatsapp({ template: n.template, to: n.request.fields.phone ?? "", variables: { name: n.request.fields["full-name"] ?? "" } })
+      const res = await sendNow({ template: n.template, to: n.request.fields.phone ?? "", variables: { name: n.request.fields["full-name"] ?? "" } })
       if (!res.ok) fail("notify", n.request.id, new Error(res.reason))
     }
   }
@@ -339,7 +346,7 @@ export async function runGuarantorJob(deps: JobDeps): Promise<JobReport> {
       const readAt = clock()
       const g = await airtable.get<GuarantorFields>(TABLES.guarantors, listed.id)
       if (g?.fields.status !== "pending" || foreignClaim(g.fields["send-claim"])) continue
-      if (await writeClaim(TABLES.guarantors, g.id, readAt, inviteClaim)) toInvite.push({ id: g.id, request })
+      if (await writeClaim(TABLES.guarantors, "invite", g.id, readAt, inviteClaim)) toInvite.push({ id: g.id, request })
     } catch (error) {
       fail("invite", listed.id, error)
     }
@@ -371,7 +378,7 @@ export async function runGuarantorJob(deps: JobDeps): Promise<JobReport> {
       // or for real requests; a re-invitation overwrites it with the new link.
       const devLink = deps.simulation && isTestRequest(request.fields) ? { "dev-link": url } : {}
       await airtable.update(TABLES.guarantors, [
-        { id: g.id, fields: { status: "invited" satisfies GuarantorStatus, "invited-at": nowIso(), ...devLink } },
+        { id: g.id, fields: { status: "invited" satisfies GuarantorStatus, "invited-at": nowIso(), "send-claim": "", ...devLink } },
       ])
       report.invited++
       report.links?.push({ requestId: request.id, position: g.fields.position ?? 0, url })
@@ -603,14 +610,15 @@ export async function runGuarantorJob(deps: JobDeps): Promise<JobReport> {
   type LeadFields = { phone?: string; "official-name"?: string; "thanked-at"?: string; request?: string[]; "send-claim"?: string }
   const thanksClaim = claimValue()
   const toThank: string[] = []
-  for (const listed of await airtable.list<LeadFields>(TABLES.leads, { filterByFormula: `{thanked-at} = BLANK()` })) {
+  if (!canSend) console.warn("[avales] job: WhatsApp not configured; thanks skipped")
+  for (const listed of canSend ? await airtable.list<LeadFields>(TABLES.leads, { filterByFormula: `{thanked-at} = BLANK()` }) : []) {
     try {
       if (!inMode((await requestOf(listed.fields.request?.[0]))?.fields)) continue
       // Re-read: another run may have thanked it (or be thanking it) since the list was taken.
       const readAt = clock()
       const lead = await airtable.get<LeadFields>(TABLES.leads, listed.id)
       if (!lead || lead.fields["thanked-at"] || foreignClaim(lead.fields["send-claim"])) continue
-      if (await writeClaim(TABLES.leads, lead.id, readAt, thanksClaim)) toThank.push(lead.id)
+      if (await writeClaim(TABLES.leads, "thanks", lead.id, readAt, thanksClaim)) toThank.push(lead.id)
     } catch (error) {
       fail("thanks", listed.id, error)
     }
@@ -625,7 +633,7 @@ export async function runGuarantorJob(deps: JobDeps): Promise<JobReport> {
         fail("thanks", lead.id, new Error(sent.reason))
         continue
       }
-      await airtable.update(TABLES.leads, [{ id: lead.id, fields: { "thanked-at": nowIso() } }])
+      await airtable.update(TABLES.leads, [{ id: lead.id, fields: { "thanked-at": nowIso(), "send-claim": "" } }])
       report.thanked++
     } catch (error) {
       fail("thanks", id, error)

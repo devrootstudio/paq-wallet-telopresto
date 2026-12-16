@@ -160,9 +160,8 @@ describe("step 1: invite", () => {
     await w.run()
     const first = w.g(1).fields["dev-link"]
     await w.airtable.update("guarantors", [{ id: w.g(1).id, fields: { status: "pending" } }])
-    // The first run's send claim is still fresh: no other run re-invites until it is stale.
-    expect((await w.run()).invited).toBe(0)
-    w.setNow(new Date(T0.getTime() + SEND_CLAIM_TTL_MS + 1000))
+    // The invited write cleared the send claim: a guarantor put back to pending is re-invited at once.
+    expect(w.g(1).fields["send-claim"]).toBe("")
     const { links } = await w.run()
     expect(w.g(1).fields["dev-link"]).toBe(links![0].url)
     expect(w.g(1).fields["dev-link"]).not.toBe(first)
@@ -260,6 +259,24 @@ describe("send claims: overlapping runs never send the same message twice", () =
     expect(report.invited).toBe(0)
     expect(w.sent).toEqual([])
     expect([1, 2, 3].map((p) => w.g(p).fields.status)).toEqual(["pending", "pending", "pending"])
+  })
+
+  it("without WhatsApp configured: no claims, no pause, notices reported as not sent", async () => {
+    const w = await world("real")
+    const { links } = await w.run({ simulation: false })
+    expect(links).toBeUndefined()
+    // Two rejections, answered straight in storage.
+    const rows = w.fake.rows("guarantors")
+    await w.airtable.update("guarantors", [rows[0], rows[2]].map((g) => ({ id: g.id, fields: { status: "rejected" } })))
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const sleep = vi.fn(async () => {})
+    const notReady = Object.assign(async () => ({ ok: false as const, reason: "whatsapp_not_configured" }), { ready: false })
+    const report = await w.run({ simulation: false, whatsapp: notReady, sleep })
+    expect(report.rejected).toEqual([w.requestId])
+    expect(report.errors).toEqual([expect.objectContaining({ step: "notify", id: w.requestId })])
+    expect(w.reqRow().fields["send-claim"]).toBeUndefined()
+    expect(sleep).not.toHaveBeenCalled()
   })
 
   it("a malformed claim does not block the record", async () => {
